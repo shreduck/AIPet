@@ -2,6 +2,7 @@
 import datetime
 import glob
 import os
+from collections import defaultdict, deque
 
 from aipet_hook_runtime.codex import internal_thread, session_meta
 
@@ -106,28 +107,51 @@ def _codex_meta(path):
             meta = session_meta(path)
         except (OSError, ValueError):
             pass
-        if len(_CODEX_META) > 2000:
-            _CODEX_META.clear()
+        if len(_CODEX_META) >= 8192:
+            _CODEX_META.pop(next(iter(_CODEX_META)), None)
         if meta:  # a newly created rollout may still be empty or have an incomplete first line
+            meta = {k: meta[k] for k in ("id", "parent_thread_id", "agent_nickname", "agent_path",
+                                         "agent_role", "source", "thread_source") if k in meta}
             _CODEX_META[path] = meta
         return meta
     return _CODEX_META[path]
 
 
-def codex_subagent_files(rollout, thread_id):
+def codex_subagent_files(rollout, thread_id, archives=None):
     """Descendant rollouts across session days, including branches created before a root resume."""
     if not rollout or not thread_id:
         return []
     day = os.path.dirname(rollout)
-    folders = [day]
+    sessions = None
     try:  # A resumed conversation and its descendants can span many dates.
         y, m, d = (int(x) for x in day.replace("\\", "/").rstrip("/").split("/")[-3:])
         datetime.date(y, m, d)
         sessions = os.path.dirname(os.path.dirname(os.path.dirname(day)))
-        folders = sorted(set(folders + glob.glob(os.path.join(sessions, "*", "*", "*"))))
     except (ValueError, TypeError):
         pass
-    candidates = []
+    key = (sessions, None if sessions is not None else day)
+    if archives is None:
+        archives = {}
+    if key not in archives:
+        folders = [day]
+        if sessions is not None:
+            folders = sorted(set(folders + glob.glob(os.path.join(sessions, "*", "*", "*"))))
+        archives[key] = _children(folders)
+    children = archives[key]
+    found, pending, visited = [], deque([str(thread_id)]), set()
+    while pending:
+        parent = pending.popleft()
+        if parent in visited:
+            continue
+        visited.add(parent)
+        for child in children.get(parent, ()):
+            found.append(child)
+            pending.append(child[0])
+    return found
+
+
+def _children(folders):
+    children = defaultdict(list)
     for folder in folders:
         for path in glob.glob(os.path.join(folder, "rollout-*.jsonl")):
             meta = _codex_meta(path)
@@ -135,12 +159,5 @@ def codex_subagent_files(rollout, thread_id):
                 continue
             if internal_thread(meta):
                 continue
-            candidates.append((str(meta.get("id") or os.path.basename(path)), path, meta))
-    # this thread's children, then theirs (an agent spawned by a subagent names that subagent as its parent)
-    found, parents = [], {str(thread_id)}
-    while True:
-        more = [c for c in candidates if str(c[2].get("parent_thread_id")) in parents and c not in found]
-        if not more:
-            return found
-        found += more
-        parents |= {c[0] for c in more}
+            children[str(meta["parent_thread_id"])].append((str(meta.get("id") or os.path.basename(path)), path, meta))
+    return children

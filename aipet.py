@@ -41,7 +41,7 @@ import tkinter as tk
 import aipet_usage as usage
 from aipetlib.ui.permission_card import PermissionCard
 from aipetlib.ui.pet_view import PetView
-from aipetlib.ui.session_pipes import SessionPipes
+from aipetlib.ui.session_pipes import SessionPipes, family_order, compact_heads
 from aipetlib.ui import font_metrics
 from aipetlib.mac_panels import MacPetWindow
 from aipetlib.click_through import ClickThroughController
@@ -291,6 +291,7 @@ class PetApp:
             window = self.ssh_settings = SSHSettings(parent or self.root, self.ssh_connections)
         window.show(connection)
 
+    @perf.timed("reader: scan")
     def read_items(self):
         """Every session, read from disk (and Workbench): the slow part, run by the session reader thread."""
         ssh = getattr(self, "ssh_connections", None)
@@ -301,9 +302,10 @@ class PetApp:
 
     def collect(self):
         reader = getattr(self, "reader", None)
-        items = reader.latest() if reader else None
-        if items is None:  # no reader (tests), or its first read isn't done yet: read here once
-            items = self.read_items()
+        items = reader.latest() if reader else self.read_items()
+        self._awaiting_reader = items is None
+        if self._awaiting_reader:
+            return []
         items = [dict(i) for i in items]  # the reader's list is shared: titles and context are added below
         hide = DONE_TIMEOUT["v"] * 60  # 0 = never
         now = time.time()
@@ -335,12 +337,18 @@ class PetApp:
     @perf.timed("pet: poll")
     def refresh(self):
         try:
-            real = self.collect()  # one item per session
+            with perf.timed("poll: collect"):
+                real = self.collect()
+            # Give Tk a real canvas and place the overlay before mapping it, even
+            # when the first disk/WSL scan is slow. Reuse the ordinary idle pet.
+            loading = getattr(self, "_awaiting_reader", False)
+            if loading and self.pets:
+                return
             self._mark_auto_flash(real)
             items = (self._compact_items(real) if self.cfg.get("compact") and real else real) or [{
-                "key": "_none", "source": "", "title": "no sessions", "state": "idle",
+                "key": "_none", "source": "", "title": "loading sessions" if loading else "no sessions", "state": "idle",
                 "message": "Waiting for Claude Code / Workbench activity", "detail": "", "changed": 0}]
-            keys = [i["key"] for i in items]
+            keys = [i["key"] for i in family_order(items)]
             self._last_items = real
             self._heartbeat()
             for k in list(self.pets):
@@ -401,17 +409,23 @@ class PetApp:
                     self.pets[k].canvas.pack(side="left", padx=2)
                 self.order = keys
                 self.placement.sync_usage_padding()
-                self.placement.reposition()
+                with perf.timed("poll: placement"):
+                    self.placement.reposition()
 
-            self.pipes.update(items)
-            self.sync_bubbles(real)
+            with perf.timed("poll: pipes"):
+                self.pipes.update(items)
+            with perf.timed("poll: cards"):
+                self.sync_bubbles(real)
             if self.wb and not self.context_menu_spec:
                 self.menu.entryconfigure(self.wb_menu_index, label="Workbench: " + self.wb.status)
-            self.first_refresh = False
+            if not loading:  # suppress alerts until the first real snapshot
+                self.first_refresh = False
         except Exception as e:
+            log_error(f"pet refresh failed: {type(e).__name__}")
             print(f"[aipet] refresh error: {e}", file=sys.stderr)
         finally:
-            self.root.after(self.cfg["poll_ms"], self.refresh)
+            delay = self.cfg["poll_ms"]
+            self.root.after(min(100, delay) if getattr(self, "_awaiting_reader", False) else delay, self.refresh)
 
     def _mark_auto_flash(self, real):
         """A session whose last permission prompt was auto-approved celebrates for AUTO_FLASH_SECONDS, unless
@@ -440,6 +454,7 @@ class PetApp:
             else:
                 self.details[k].destroy()
 
+    @perf.timed("poll: heartbeat")
     def _heartbeat(self):
         """Tell the hooks the pet is running (they only wait for an answer while this is fresh)."""
         try:
@@ -572,18 +587,29 @@ class PetApp:
     # ---- window
     # ---- click-through: the window is one rectangle around all pets, but only the robots and the "needs you" bubbles
     # should catch clicks. The pointer is polled, and the window passes clicks through whenever it isn't over those.
-    @perf.timed("pet: frame")
     def animate(self):
-        t = time.time() - self.t0
         try:
+            if self.root.winfo_ismapped():
+                self._draw_frame()
+        finally:
+            self.root.after(50, self.animate)
+
+    @perf.timed("pet: frame")
+    def _draw_frame(self):
+        t = time.time() - self.t0
+        self.pipes.animate(t)
+        width_delta = 0
+        with perf.timed("pet: draw", slow_ms=float("inf")):
             for p in self.pets.values():
                 try:
-                    p.draw(t)
+                    width_delta += p.draw(t)
                 except Exception:  # one bad frame must not stop every pet's animation
                     import traceback
                     log_error("draw failed:\n" + traceback.format_exc(limit=4))
-        finally:
-            self.root.after(50, self.animate)
+        # Tk still reports the old window width until it processes idle geometry.
+        # Apply all changed badges together so the last pet cannot undo earlier shifts.
+        if width_delta:
+            self.placement.shift_for_width(width_delta)
 
     def _acknowledge(self, pet):
         pet.acked = True
@@ -611,6 +637,7 @@ class PetApp:
             attention.append(any(m["state"] == "needs_input" for m in members[len(shown):]))
         keys = [m["key"] for m in shown] + ([None] if len(members) > len(shown) else [])
         g.update(key="_group", focus=focus["key"], members=shown, everyone=members, badges=badges,
+                 heads=compact_heads(shown),
                  badge_attention=attention, badge_keys=keys, subagents=0,
                  badge_titles=[m.get("conv") or "" for m in shown],
                  auto_flash=any(m.get("auto_flash") for m in members))

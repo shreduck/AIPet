@@ -21,7 +21,7 @@ from aipet_hook_runtime.io import safe_name
 from aipet_hook_runtime.config import SSH_APPROVAL_FILE
 
 from . import protocol, settings, ssh_credentials
-from ..runtime import paths
+from ..runtime import paths, perf
 
 TIMEOUT = 5
 MAX_SESSIONS = 48
@@ -93,6 +93,7 @@ class RemotePet:
         self.base = posixpath.join(sftp.normalize("."), ".aipet", "ssh")
         self.controls = None
         self.transcripts = {}
+        self._quiet = {}
         self.approvals_supported = None
         self._approval_file_active = None
 
@@ -250,6 +251,7 @@ print(json.dumps([sys.executable, {kind: os.path.join(folder, name)
             self._remove(path)
             self._approval_file_active = False
 
+    @perf.timed("ssh: poll")
     def poll(self, controls, decisions, approvals=None):
         try:
             self.sftp.stat(self._path("aipet-hook.pyz"))
@@ -278,11 +280,22 @@ print(json.dumps([sys.executable, {kind: os.path.join(folder, name)
                 self._write(self._path("answers", name + ".json"), json.dumps(answer).encode("utf-8"))
                 waiting.discard(name)
 
-        records = []
+        records, quiet = [], {}
+        now = time.monotonic()
         listed = [entry for entry in self.sftp.listdir_attr(self._path("sessions"))
                   if stat.S_ISREG(entry.st_mode) and re.fullmatch(r"[A-Za-z0-9_.-]{1,120}\.json", entry.filename)]
         for entry in sorted(listed, key=lambda file: file.st_mtime, reverse=True)[:MAX_SESSIONS]:
             try:
+                # SFTP mtimes can have one-second resolution. Only reuse settled
+                # records read after that window, and periodically refresh their tails.
+                stamp = (entry.st_mtime, getattr(entry, "st_size", None))
+                cached = self._quiet.get(entry.filename)
+                if (not waiting and cached and cached[0] == stamp and now < cached[1]
+                        and cached[2]["ssh_approvals"] == self.approvals_supported
+                        and (not cached[2]["transcript_path"] or os.path.isfile(cached[2]["transcript_path"]))):
+                    quiet[entry.filename] = cached
+                    records.append(dict(cached[2]))
+                    continue
                 record = json.loads(self._read(self._path("sessions", entry.filename), MAX_RECORD))
                 if not _valid_record(record):
                     continue
@@ -292,12 +305,17 @@ print(json.dumps([sys.executable, {kind: os.path.join(folder, name)
                     if req:
                         req["ssh_wait_until"] = time.monotonic() + 3 if req.get("answerable") and name in waiting else 0
                 record["transcript_path"] = self._transcript(record)
+                if (record["state"] in ("done", "idle") and not record.get("request")
+                        and not record.get("requests") and not record.get("agents")
+                        and stamp[1] is not None and remote_now - entry.st_mtime >= 2):
+                    quiet[entry.filename] = (stamp, now + 15, dict(record))
                 records.append(record)
             except (ValueError, TypeError):
                 continue
             except OSError as exc:
                 if not _missing(exc) and exc.errno != errno.EACCES:
                     raise
+        self._quiet = quiet
         active_paths = {record["transcript_path"] for record in records}
         for source, (_, target) in list(self.transcripts.items()):
             if target not in active_paths:

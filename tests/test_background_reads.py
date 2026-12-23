@@ -72,11 +72,35 @@ class PollUsesTheReaderTests(unittest.TestCase):
         self.assertTrue(all(i["title"].count("·") == 1 for i in second))  # disambiguated once, not twice
         self.assertEqual([i["title"] for i in shared], ["esign", "esign"])  # the reader's list untouched
 
-    def test_without_a_reader_list_yet_the_poll_reads_once(self):
+    def test_without_a_reader_list_yet_the_poll_waits_for_the_worker(self):
         app = self.app(None)
         app.read_items = MagicMock(return_value=[])
         self.assertEqual(app.collect(), [])
-        app.read_items.assert_called_once()
+        app.read_items.assert_not_called()
+
+    def test_delayed_startup_places_idle_pet_then_replaces_it_without_alerts(self):
+        app = self.app(None)
+        app.pets, app.order, app.prev_states, app.prev_agents = {}, [], {}, {}
+        app.ack, app.reminded, app.done_flash, app.details = {}, {}, {}, {}
+        app.first_refresh, app.wb = True, None
+        app.root, app.placement, app.pipes = MagicMock(), MagicMock(), MagicMock()
+        app._heartbeat, app.alert = MagicMock(), MagicMock()
+        with patch.object(aipet, "Pet", side_effect=lambda *args: MagicMock()):
+            app.refresh()
+            app.refresh()
+            self.assertEqual(app.order, ["_none"])
+            idle = app.pets["_none"]
+            idle.canvas.pack.assert_called_once()
+            app.placement.reposition.assert_called_once()
+            self.assertTrue(app.first_refresh)
+            app.reader.latest.return_value = [dict(key="cc:s", source="CC", session_id="s",
+                                                   title="session", state="working", changed=0)]
+            app.refresh()
+            idle.destroy.assert_called_once()
+            self.assertEqual(app.order, ["cc:s"])
+            self.assertFalse(app.first_refresh)
+            app.alert.assert_not_called()
+            app.read_items.assert_not_called()
 
     def test_an_answer_makes_the_reader_look_now(self):
         app = self.app([])

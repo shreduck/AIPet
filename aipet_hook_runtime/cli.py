@@ -17,6 +17,8 @@ from . import sessions as hook_sessions
 from . import waiting as hook_waiting
 
 def main():
+    # One Windows process snapshot per invocation, shared by PID, host and diagnostics.
+    hook_hosts._windows_process_table.cache_clear()
     raw = hook_io.read_stdin()
     try:
         data = json.loads(raw or "{}")

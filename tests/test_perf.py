@@ -16,7 +16,11 @@ class PerfLogTests(unittest.TestCase):
         p = support.paths(HOME_DIR=self.home.name, DEBUG_FLAG=self.flag)
         p.start()
         self.addCleanup(p.stop)
-        perf._FLAG.update(on=False, checked=float("inf"))
+        flag = patch.object(perf, "_ENABLED", False)
+        flag.start()
+        self.addCleanup(flag.stop)
+        perf._SAMPLES.clear()
+        self.addCleanup(perf._SAMPLES.clear)
         self.log = os.path.join(self.home.name, "perf.log")
 
     def lines(self):
@@ -27,16 +31,37 @@ class PerfLogTests(unittest.TestCase):
             return []
 
     def debugging(self, on):
-        if on:
-            open(self.flag, "w").close()
-        elif os.path.exists(self.flag):
-            os.remove(self.flag)
-        perf._FLAG["checked"] = -1e9
-        self.assertEqual(perf.enabled(now=0.0), on)  # looked at the switch now
-        perf._FLAG["checked"] = float("inf")  # and not again while the test steps the clock
+        perf._ENABLED = on
+
+    def test_hook_debug_alone_does_not_collect_timings(self):
+        open(self.flag, "w").close()
+        root = MagicMock()
+        with patch.object(perf.time, "perf_counter", side_effect=AssertionError):
+            perf.watch(root)
+            with perf.timed("pet: frame"):
+                pass
+        root.after.assert_not_called()
+        self.assertFalse(perf._SAMPLES)
+        self.assertFalse(self.lines())
+
+    def test_fast_samples_in_summary(self):
+        self.debugging(True)
+        with perf.timed("pet: draw", slow_ms=float("inf")):
+            pass
+        perf.flush()
+        self.assertIn("summary pet: draw n=1 p50=", self.lines()[0])
+        self.assertFalse(perf._SAMPLES)
+
+    def test_windows_startup_follows_the_launch_flag(self):
+        import sys
+        import aipet_app
+        with patch.object(sys, "frozen", True, create=True):
+            self.assertEqual(aipet_app.launch_command(), f'"{sys.executable}"')
+            self.debugging(True)
+            self.assertEqual(aipet_app.launch_command(), f'"{sys.executable}" --debug-perf')
 
     def test_slow_blocks_are_logged_only_while_debugging(self):
-        clock = iter([0.0, 0.050, 1.0, 1.050, 2.0, 2.005])
+        clock = iter([1.0, 1.050, 2.0, 2.005])
         with patch.object(perf.time, "perf_counter", side_effect=lambda: next(clock)):
             with perf.timed("agent window: graph"):  # 50 ms, switch off
                 pass

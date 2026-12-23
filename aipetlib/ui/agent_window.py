@@ -316,11 +316,11 @@ class AgentNetworkWindow(agent_controls.WindowControls):
     def _refresh(self):
         self._apply_theme()
         items = getattr(self.pet, "_last_items", [])
-        self.item = next((i for i in candidate_sessions(items) if i.get("key") == self.key), None)
-        if self.item is None and not self.pinned:  # nothing picked yet, or the picked session is gone
-            self.item = pick_session(items)
-            self.key = self.item.get("key") if self.item else None
         sessions = candidate_sessions(items)
+        self.item = next((i for i in sessions if i.get("key") == self.key), None)
+        if self.item is None and not self.pinned:  # nothing picked yet, or the picked session is gone
+            self.item = pick_session(sessions, filtered=True)
+            self.key = self.item.get("key") if self.item else None
         keys = [i["key"] for i in sessions]
         self.count.configure(text=f"{keys.index(self.key) + 1}/{len(keys)}" if self.key in keys else "")
         for wdg in (self.prev_btn, self.next_btn, self.count):  # nothing to switch in a session's own window

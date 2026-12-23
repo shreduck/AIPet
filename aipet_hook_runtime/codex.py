@@ -27,7 +27,7 @@ def session_meta(path):
                 meta[key] = spawn[key]
     if meta:
         if len(_META) >= 2048:
-            _META.clear()
+            _META.pop(next(iter(_META)), None)
         _META[path] = meta
     return meta
 

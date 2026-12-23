@@ -1,5 +1,6 @@
 """Account quota readings from harness payloads; never infer quotas from tokens."""
 import json
+from functools import lru_cache
 import math
 import os
 import shutil
@@ -119,11 +120,17 @@ def save(target, sid, limits, updated=None, provider=None):
             os.remove(tmp)
 
 
+@lru_cache(maxsize=256)
+def _read_usage(path, stamp):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
 def load(session_path):
     path = os.path.join(os.path.dirname(os.path.dirname(session_path)), "usage", os.path.basename(session_path))
     try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
+        st = os.stat(path)
+        data = _read_usage(path, (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size))
         now = time.time()
         if now - data["updated"] > 24 * 3600:
             return []

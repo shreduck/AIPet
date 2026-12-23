@@ -60,6 +60,7 @@ class MessageStore:
     def __init__(self):
         self.lock = threading.Lock()
         self.rows = {}
+        self.revision = 0
 
     def apply(self, message, name):
         kind = message.get('kind')
@@ -71,6 +72,7 @@ class MessageStore:
             return
         identity = (str(message.get('addin_id', '')), str(message.get('agent', '')), str(message.get('session_id', '')))
         with self.lock:
+            self.revision += 1
             if identity not in self.rows:
                 if len(self.rows) >= 128:
                     self.rows.pop(next(iter(self.rows)))
@@ -98,16 +100,25 @@ class MessageStore:
 
     def stop_addin(self, key):
         with self.lock:
+            self.revision += 1
             for row in self.rows.values():
                 if row['addin_id'] == key:
                     row['state'] = 'stopped'
 
     def acknowledge(self, ids):
         with self.lock:
+            self.revision += 1
             for row in self.rows.values():
                 for message in row['messages']:
                     if message['id'] in ids:
                         message['unread'] = False
+
+    def snapshot_since(self, revision):
+        """Return a detached copy only when the UI's snapshot is stale."""
+        with self.lock:
+            if revision == self.revision:
+                return revision, None
+            return self.revision, copy.deepcopy(list(self.rows.values()))
 
     def snapshot(self):
         with self.lock:

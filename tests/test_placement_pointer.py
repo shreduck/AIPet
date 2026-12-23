@@ -36,6 +36,15 @@ class PlacementTests(unittest.TestCase):
         self.placement.shift_for_width(40)
         self.app.root.geometry.assert_called_with(self.module.geometry.geo(1260, 750))
 
+    def test_simultaneous_badge_growth_moves_the_whole_row(self):
+        import aipet
+        self.placement.anchor = [1500, 900]
+        self.app.placement = self.placement
+        self.app.pipes, self.app.t0 = MagicMock(), 0
+        self.app.pets = {i: MagicMock(draw=MagicMock(return_value=w)) for i, w in enumerate((34, 34, 40))}
+        aipet.PetApp._draw_frame(self.app)
+        self.app.root.geometry.assert_called_once_with(self.module.geometry.geo(1192, 750))
+
     def test_reset_goes_back_to_the_main_screen_corner(self):
         with patch.object(self.module, "IS_MAC", False):
             self.placement.reset_position()

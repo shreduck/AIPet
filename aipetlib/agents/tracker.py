@@ -1,9 +1,10 @@
 """The always-on background tracker: keeps the context readings current, and hands the agent network windows what
 it read (latest), so they never parse transcripts on the UI thread. With no window open it runs light (the end of
-each transcript, every IDLE_INTERVAL); a window switches it to full histories every interval (set_active)."""
+each transcript, every IDLE_INTERVAL). Only visible graphs request full histories and tool logs."""
 import threading
 
 from ..runtime.diagnostics import log_error
+from ..runtime import perf
 from . import context
 from .network import read_network
 
@@ -11,7 +12,8 @@ _LOCK = threading.Lock()
 _NETWORKS = {}  # session key -> its latest network (tool nodes included), as the tracker last read it
 _WAKE = threading.Event()  # set to poll now instead of after the interval (a window just opened)
 _RUNNING = [0]  # trackers running: without one, windows read networks themselves
-_ACTIVE = [False]  # an agent network window is open: read every session's full history, often
+_ACTIVE = [False]
+_VISIBLE = None  # None for callers requesting all networks, otherwise the union of visible blocks
 IDLE_INTERVAL = 2.5  # seconds between reads while no window is open (only the context banner needs them)
 
 
@@ -30,13 +32,16 @@ def running():
     return _RUNNING[0] > 0
 
 
-def set_active(on):
-    """An agent network window opened (full histories, every interval) or the last one closed (light: the latest
-    part of each transcript, every IDLE_INTERVAL; enough for the context beside the pet)."""
+def set_active(on, keys=None):
+    """Only graphs shown by an open window need full histories and formatted tool logs."""
+    global _VISIBLE
     on = bool(on)
-    if on and not _ACTIVE[0]:
-        _WAKE.set()  # catch up now: the window is waiting
-    _ACTIVE[0] = on
+    visible = frozenset(keys) if on and keys is not None else None
+    with _LOCK:
+        changed = on and (not _ACTIVE[0] or visible != _VISIBLE)
+        _ACTIVE[0], _VISIBLE = on, visible
+    if changed:
+        _WAKE.set()
 
 
 class NetworkTracker(threading.Thread):
@@ -46,13 +51,22 @@ class NetworkTracker(threading.Thread):
         self.get_items, self.interval = get_items, interval
         self._stop_event = threading.Event()
 
+    @perf.timed("tracker: pass")
     def poll(self):
         readings, seen = {}, set()
-        for item in list(self.get_items()):
+        archives = {}  # a fresh index per archive each pass, shared across parent sessions
+        with _LOCK:
+            active, visible = _ACTIVE[0], _VISIBLE
+        items = list(self.get_items())
+        if active and visible:
+            items.sort(key=lambda i: i.get("key") not in visible)
+        for item in items:
             if item.get("source") != "CC" or not item.get("session_id"):
                 continue
             try:
-                net = read_network(item, include_tools=True, bootstrap=_ACTIVE[0])
+                full = active and (visible is None or item["key"] in visible)
+                previous = latest(item["key"]) if full else None
+                net = read_network(item, include_tools=full, bootstrap=full, archives=archives, previous=previous)
                 with _LOCK:  # each session as soon as it is read: a window shows it without waiting for the rest
                     _NETWORKS[item["key"]] = net
                 seen.add(item["key"])

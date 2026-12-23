@@ -1,5 +1,6 @@
 """Host, process/window, Cowork and WSL environment detection."""
 import json
+from functools import lru_cache
 import os
 import shutil
 import subprocess
@@ -133,6 +134,7 @@ def _read_proc(pid):
         return None
 
 
+@lru_cache(maxsize=1)
 def _windows_process_table():
     """{pid: (parent pid, exe name)} from a toolhelp snapshot."""
     import ctypes
@@ -196,28 +198,10 @@ def find_host_window(cwd=""):
     try:
         import ctypes
         from ctypes import wintypes
-        k32, u32 = ctypes.windll.kernel32, ctypes.windll.user32
-
-        class ENTRY(ctypes.Structure):
-            _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
-                        ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
-                        ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
-                        ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
-                        ("szExeFile", ctypes.c_wchar * 260)]
-
-        k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
-        k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
-        k32.Process32FirstW.argtypes = k32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(ENTRY)]
-        k32.CloseHandle.argtypes = [wintypes.HANDLE]
-        snap = k32.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
-        parents, names = {}, {}
-        e = ENTRY()
-        e.dwSize = ctypes.sizeof(ENTRY)
-        ok = k32.Process32FirstW(snap, ctypes.byref(e))
-        while ok:
-            parents[e.th32ProcessID], names[e.th32ProcessID] = e.th32ParentProcessID, e.szExeFile
-            ok = k32.Process32NextW(snap, ctypes.byref(e))
-        k32.CloseHandle(snap)
+        u32 = ctypes.windll.user32
+        table = _windows_process_table()
+        parents = {pid: row[0] for pid, row in table.items()}
+        names = {pid: row[1] for pid, row in table.items()}
 
         chain, seen, pid = [], set(), os.getpid()
         while pid in parents and pid not in seen:  # ancestors, nearest first (guards against pid-reuse loops)

@@ -43,11 +43,18 @@ def _tool_failed(output):
     return isinstance(output, dict) and bool(output.get("isError") or output.get("is_error") or output.get("error"))
 
 
-def tool_nodes(agents, now, retention, turn_start=0):
+def tool_nodes(agents, now, retention, turn_start=0, previous=None):
     """One child node and input/output log per unique tool for each calling agent. Its label counts the calls of the
     whole session and of this task (since your latest prompt, turn_start), like the stats node."""
+    # HistoryStore replaces the tool_calls list on every parsed update. Reuse
+    # formatted rows only while that same list is current. Expiry and state
+    # are evaluated on every pass, including when a transcript is quiet.
+    prior = previous["agents"] if previous else []
+    old_calls = {a["id"]: a.get("tool_calls") for a in prior if not a.get("tool")}
+    old_rows = {(a["parent"], a["name"]): a["lines"] for a in prior if a.get("tool")}
     nodes = []
     for agent in agents:
+        unchanged = old_calls.get(agent["id"]) is agent.get("tool_calls")
         grouped = {}
         for call in agent.get("tool_calls") or []:
             if call.get("name"):
@@ -58,8 +65,9 @@ def tool_nodes(agents, now, retention, turn_start=0):
             busy = pending and agent["state"] in ("working", "waiting", "needs_input")
             if retention and not busy and latest and now - latest >= retention:
                 continue
+            cached = old_rows.get((agent["id"], name)) if unchanged else None
             rows = []
-            for call in calls:
+            for call in calls if cached is None else ():
                 if "input" in call:
                     rows.append((call.get("started_t", 0), "input",
                                  f"{short(call['input'], 120)}\ncall {call['id']}\n{call['input']}"))
@@ -77,7 +85,7 @@ def tool_nodes(agents, now, retention, turn_start=0):
                           "calls": len(calls), "task_calls": task, "path": agent["path"],
                           "state": state, "mtime": latest, "first_t": min(c.get("started_t") or latest for c in calls),
                           "model": "", "effort": "", "ctx": 0, "ctx_max": 0,
-                          "lines": sorted(rows, key=lambda r: r[0])[-MAX_LOG:]})
+                          "lines": cached if cached is not None else sorted(rows, key=lambda r: r[0])[-MAX_LOG:]})
     return nodes
 
 

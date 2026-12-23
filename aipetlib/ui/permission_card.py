@@ -331,16 +331,18 @@ class PermissionCard:
         """Everything the card's layout and texts depend on, except the ticking ones (how long it has waited, a timed
         auto approve's countdown)."""
         req = item.get("request") or {}
-        can_answer = bool(self.app.answers.enabled(item) and permissions.hook_waiting(item) and not self.sent)
+        enabled = bool(self.app.answers.enabled(item))
+        can_answer = bool(enabled and not self.sent and permissions.hook_waiting(item))
         stop = None if can_answer or self.sent or not req else permissions.hook_stop(item, permissions.answers_dir())
         show_timed = self._show_timed_controls(item, can_answer)
         grant = permissions.timed_grant_for(item) if show_timed else None
+        self._display_grant = grant
         visible_request = {key: value for key, value in req.items() if key != "ssh_wait_until"}
         return (item.get("state", "needs_input"), self.sent, getattr(self, "_sent_id", None),
                 json.dumps(visible_request, sort_keys=True, default=str), item.get("pending", 0), textfmt.session_name(item),
                 tuple(r.get("id") for r in item.get("requests") or []),
                 item.get("where"), item.get("detail"), item.get("agent"), item.get("message"), bool(item.get("changed")),
-                can_answer, bool(self.app.answers.enabled(item)), json.dumps(stop, default=str),
+                can_answer, enabled, json.dumps(stop, default=str),
                 permissions.supports_session_approvals(item),
                 self.app.cfg.get("codex_answers", True), preferences.ANSWER_WAIT["v"],
                 json.dumps(grant, sort_keys=True), permissions.blacklist_blocked(item),
@@ -356,7 +358,7 @@ class PermissionCard:
             prefix = "waiting" if self._state == "needs_input" or self.sent else "since"
             self.wait.config(text=f"{prefix} {textfmt.ago(item['changed'])}")
         if self._timed_grant:
-            grant = permissions.timed_grant_for(item)
+            grant = self._display_grant
             if grant:
                 self.timedlink.config(text=self._timed_text(grant))
 

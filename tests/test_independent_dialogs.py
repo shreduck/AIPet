@@ -53,6 +53,7 @@ class IndependentDialogTests(unittest.TestCase):
         app = object.__new__(aipet_app.TrayApp)
         app.root, app.addins = MagicMock(), MagicMock()
         app.addins.entries.return_value = []
+        app.addins.messages.snapshot_since.return_value = (0, [])
         app._addin_catalog_seen = []
         app.pet = SimpleNamespace(muted=MagicMock(), wb=None)
         app.q = queue.Queue()

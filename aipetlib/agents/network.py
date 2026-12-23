@@ -1,8 +1,6 @@
 """One session's agent network: the main agent, its subagents (and theirs), states, retention and tool nodes."""
 import time
 
-from aipet_hook_runtime.codex import root_rollout
-
 from ..runtime import preferences
 from ..sessions import transcript_path
 from ..text import phrase
@@ -27,12 +25,13 @@ def without_tools(net):
     return dict(net, agents=net["agents"][:n], log=[row for row in net["log"] if row[1] < n])
 
 
-def read_network(item, now=None, include_tools=False, bootstrap=False):
+def read_network(item, now=None, include_tools=False, bootstrap=False, archives=None, previous=None):
     with history.STORE.lock:
-        return _read_network(item, now=now, include_tools=include_tools, bootstrap=bootstrap)
+        return _read_network(item, now=now, include_tools=include_tools, bootstrap=bootstrap,
+                             archives=archives, previous=previous)
 
 
-def _read_network(item, now=None, include_tools=False, bootstrap=False):
+def _read_network(item, now=None, include_tools=False, bootstrap=False, archives=None, previous=None):
     """{"agents": [agent...], "log": [(t, index, kind, text)]} for one session item of the pet.
     agent: {"id", "name", "main", "model", "effort", "ctx", "ctx_max", "state", "thought", "lines", "kind",
             "tokens": {"in", "cached", "out", "total", "partial"} or None, "usage_at": {line time: (prompt, output)}}
@@ -40,8 +39,6 @@ def _read_network(item, now=None, include_tools=False, bootstrap=False):
     now = now or time.time()
     codex = item.get("agent") == "codex"
     transcript = transcript_path(item)
-    if codex and item.get("session_id") and item.get("env") not in ("wsl", "ssh"):
-        transcript = root_rollout(item["session_id"], transcript)
     parse = parse_codex if codex else parse_claude
     main_info = (history.STORE.read(transcript, history.MAIN_TAIL, parse, bootstrap=bootstrap) if transcript else None) or _empty()
     session_state = item.get("state") or "idle"
@@ -50,7 +47,7 @@ def _read_network(item, now=None, include_tools=False, bootstrap=False):
     retention = preferences.DONE_TIMEOUT["v"] * 60 * 0.8  # 0 = never, just like the session setting
 
     subs = []
-    files = (codex_subagent_files(transcript, item.get("session_id")) if codex
+    files = (codex_subagent_files(transcript, item.get("session_id"), archives) if codex
              else claude_subagent_files(transcript))
     turn_start = main_info["last_prompt_t"] or (now - 1800)
     # the task started before the part of a transcript that was read: the stats can miss its older entries
@@ -113,9 +110,12 @@ def _read_network(item, now=None, include_tools=False, bootstrap=False):
             s["parent"] = ""
     depth = {"": 0}
     for _ in range(len(subs)):  # depth = how many agents up to the main one (1 = started by the main agent)
+        before = len(depth)
         for s in subs:
             if s["parent"] in depth:
                 depth[s["id"]] = depth[s["parent"]] + 1
+        if len(depth) == before or len(depth) == len(subs) + 1:
+            break
     for s in subs:
         s["depth"] = depth.get(s["id"], 1)
     names = {}
@@ -143,7 +143,7 @@ def _read_network(item, now=None, include_tools=False, bootstrap=False):
             **{k: main_info[k] for k in ("model", "effort", "ctx", "ctx_max", "lines")}}
     agents = [main] + subs
     if include_tools:
-        agents += tool_nodes(agents, now, retention, turn_start)
+        agents += tool_nodes(agents, now, retention, turn_start, previous=previous)
     for a in agents:
         a["model_label"] = model_name(a["model"])
         a["thought"] = next((phrase(text, 160) if kind == "say" else text for _, kind, text in reversed(a["lines"])

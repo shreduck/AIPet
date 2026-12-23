@@ -15,6 +15,7 @@ from .lineage import desktop_links
 from .runtime import paths, preferences
 
 _PID_CACHE = {}
+_SESSION_CACHE = {}
 COWORK_QUIET_SECONDS = 8  # a working Cowork session this quiet gets its process checked (see collect)
 INTERRUPT_MARKERS = ("[Request interrupted by user",)  # Claude Code's transcript line for a stopped turn
 _TRANSCRIPT_TAILS = {}  # path -> ((mtime, size), interrupted): read each transcript only when it changes
@@ -61,12 +62,13 @@ def transcript_path(rec):
     return path
 
 
-def visible_hook_session(rec):
+def visible_hook_session(rec, path=None):
     """Use the same conversation identity for desktop pets and agent graph groups."""
     if rec.get("agent") != "codex":
         return True
     from aipet_hook_runtime.codex import session_meta, internal_thread
-    path = transcript_file(rec)
+    if path is None:
+        path = transcript_file(rec)
     meta = session_meta(path or str(rec.get("transcript_path") or ""))
     if internal_thread(meta) or meta.get("parent_thread_id"):
         return False
@@ -75,12 +77,12 @@ def visible_hook_session(rec):
     return bool(path or rec.get("env") in ("wsl", "ssh") or rec.get("state") in ("needs_input", "error"))
 
 
-def turn_interrupted(rec):
+def turn_interrupted(rec, tail=None):
     """True when the newest message in the session's transcript is Claude Code's "[Request interrupted by user]":
     the turn was stopped and nothing has happened since."""
     if time.time() - rec.get("updated", 0) < 1.5:
         return False
-    return transcript_tail(rec)["interrupted"]
+    return (transcript_tail(rec) if tail is None else tail)["interrupted"]
 
 
 def last_said(rec):
@@ -112,18 +114,19 @@ def _transcript_message(entry):
     return None
 
 
-def transcript_tail(rec, max_bytes=(65536, 1048576)):
+def transcript_tail(rec, max_bytes=(65536, 1048576), *, path=None):
     """What the end of the session's transcript says: {"interrupted": the newest message is Claude Code's stop
     marker, "said": the newest reply phrase or typed prompt}. Only the tail is read, and only when the file changed."""
     empty = {"interrupted": False, "said": None}
-    path = transcript_file(rec)
+    if path is None:
+        path = transcript_file(rec)
     if not path:
         return empty
     try:
         st = os.stat(path)
     except OSError:
         return empty
-    stamp = (st.st_mtime_ns, st.st_size)
+    stamp = (st.st_mtime_ns, st.st_size, st.st_dev, st.st_ino)
     cached = _TRANSCRIPT_TAILS.get(path)
     if cached and cached[0] == stamp:
         return cached[1]
@@ -139,8 +142,8 @@ def transcript_tail(rec, max_bytes=(65536, 1048576)):
                 break
     except OSError:
         return empty
-    if len(_TRANSCRIPT_TAILS) > 64:
-        _TRANSCRIPT_TAILS.clear()
+    if len(_TRANSCRIPT_TAILS) >= 256 and path not in _TRANSCRIPT_TAILS:
+        _TRANSCRIPT_TAILS.pop(next(iter(_TRANSCRIPT_TAILS)), None)
     _TRANSCRIPT_TAILS[path] = (stamp, result)
     return result
 
@@ -244,6 +247,25 @@ def _active_agents(rec, now=None):
     return sum(1 for ts in (rec.get("agents") or {}).values() if now - ts < 900)
 
 
+def _session_record(path):
+    """Reuse ordinary atomic hook records. Always read pending requests afresh."""
+    st = os.stat(path)
+    stamp = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
+    now = time.monotonic()
+    cached = _SESSION_CACHE.get(path)
+    if cached and cached[0] == stamp and now < cached[1]:
+        return dict(cached[2])
+    with open(path, encoding="utf-8") as f:
+        rec = json.load(f)
+    _SESSION_CACHE.pop(path, None)
+    if (st.st_ino and isinstance(rec, dict) and rec.get("state") != "needs_input"
+            and not rec.get("request") and not rec.get("requests")):
+        if len(_SESSION_CACHE) >= 256:
+            _SESSION_CACHE.pop(next(iter(_SESSION_CACHE)), None)
+        _SESSION_CACHE[path] = stamp, now + 5, dict(rec)
+    return rec
+
+
 def read_claude_code_sessions(cfg, ssh_records=()):
     items = []
     if not cfg["claude_code"]["enabled"]:
@@ -260,8 +282,7 @@ def read_claude_code_sessions(cfg, ssh_records=()):
     newest = {}  # session id -> (path, record): the same session can have a file in two folders (old and new hooks)
     for path in files:
         try:
-            with open(path, encoding="utf-8") as f:
-                rec = json.load(f)
+            rec = _session_record(path)
         except Exception:
             continue  # mid-write or corrupt; next poll will catch it
         if rec.get("updated", 0) < cutoff and not (preferences.DONE_TIMEOUT["v"] == 0 and rec.get("state") in ("done", "idle")):
@@ -289,7 +310,8 @@ def read_claude_code_sessions(cfg, ssh_records=()):
             records.append(("", dict(rec, env="ssh", distro="", ide="", hwnd=None, pid=None,
                                      ssh_connection=connection), ssh_key, host))
     for path, rec, ssh_key, host in records:
-        if not visible_hook_session(rec):
+        rollout = transcript_file(rec) if rec.get("agent") == "codex" else ""
+        if not visible_hook_session(rec, rollout):
             continue
         sid = str(rec.get("id"))
         local = rec.get("env") == ("windows" if os.name == "nt" else sys.platform)
@@ -305,7 +327,6 @@ def read_claude_code_sessions(cfg, ssh_records=()):
         if rec.get("agent") == "codex":
             from aipet_hook_runtime.codex import session_meta
             from .codex_questions import question_snapshot, reconcile_questions
-            rollout = transcript_file(rec)
             meta = session_meta(rollout)
             parent = meta.get("forked_from_id")
             originator = str(meta.get("originator") or "")
@@ -316,7 +337,9 @@ def read_claude_code_sessions(cfg, ssh_records=()):
             rec = reconcile_questions(rec, question_snapshot(rollout))
         elif not ssh_key and "desktop" in str(rec.get("entry")).lower():
             parent = desktop_links.read().get(sid)
-        if rec.get("state") == "working" and turn_interrupted(rec):
+        # Share the worker's transcript lookup between interruption checks and the Tk menu.
+        tail = transcript_tail(rec, path=rollout if rec.get("agent") == "codex" else None)
+        if rec.get("state") == "working" and turn_interrupted(rec, tail):
             # You stopped the turn (Esc / the stop button). Claude Code sends no hook event for that, only a line in
             # its transcript, so the session would look busy until your next message.
             rec = dict(rec, state="idle", message="Stopped", changed=rec.get("updated", 0))
@@ -338,6 +361,8 @@ def read_claude_code_sessions(cfg, ssh_records=()):
             where.append("SSH " + host)
         items.append({
             "key": ssh_key or "cc:" + sid,
+            "_visible_session": True,
+            "_last_said": tail["said"],
             "source": "CC",
             "badges": (["Codex SSH" if codex else "Claude SSH"] if ssh_key else badges) or ["CC"],
             "where": " · ".join(where),
@@ -380,6 +405,8 @@ def read_claude_code_sessions(cfg, ssh_records=()):
         })
         if not ssh_key and isinstance(parent, str) and parent and parent != sid:
             items[-1]["parent_session_id"] = parent
+            if not codex:
+                items[-1]["parent_report_at"] = desktop_links.reports.get(sid, 0)
         if ssh_key:
             items[-1]["ssh_connection"] = rec["ssh_connection"]
             items[-1]["ssh_approvals"] = bool(rec.get("ssh_approvals"))

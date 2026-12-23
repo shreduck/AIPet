@@ -202,12 +202,12 @@ def session_label(item):
 
 def candidate_sessions(items):
     return [item for item in items or [] if item.get("source") == "CC" and item.get("session_id")
-            and sessions.visible_hook_session(item)]
+            and (item.get("_visible_session") or sessions.visible_hook_session(item))]
 
 
-def pick_session(items, key=None):
+def pick_session(items, key=None, *, filtered=False):
     """The session to show: the one asked for, else one that needs you, else a working one, else the first."""
-    sessions = candidate_sessions(items)
+    sessions = items if filtered else candidate_sessions(items)
     for want in ((lambda i: i.get("key") == key) if key else None, lambda i: i.get("state") == "needs_input",
                  lambda i: i.get("state") == "working"):
         if want:

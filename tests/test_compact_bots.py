@@ -44,7 +44,7 @@ class RobotClickTests(unittest.TestCase):
                                    _last_items=self.items, tooltips=MagicMock(), open_detail=MagicMock(),
                                    focus_session=MagicMock(), _acknowledge=MagicMock())
         self.app.pointer = Pointer(self.app)
-        with patch.object(pet_view.tk, 'Canvas'):
+        with patch.object(pet_view, 'PetCanvas'):
             self.pet = pet_view.PetView(self.app, '_group')
         self.pet.data = dict(self.items[0], focus='front', members=self.items)
         self.click = next(call.args[2] for call in self.pet.canvas.tag_bind.call_args_list

@@ -9,7 +9,12 @@ def _text_w(font, text):
     if key not in sprites._IMG_CACHE:
         import tkinter.font as tkfont
         sprites._IMG_CACHE[key] = tkfont.Font(family=font[0], size=font[1], weight=font[2] if len(font) > 2 else "normal")
-    return sprites._IMG_CACHE[key].measure(text) / preferences.SCALE["v"]
+    widths = sprites._IMG_CACHE.setdefault(("widths", font, preferences.SCALE["v"]), {})
+    if text not in widths:
+        if len(widths) >= 512:
+            widths.clear()
+        widths[text] = sprites._IMG_CACHE[key].measure(text) / preferences.SCALE["v"]
+    return widths[text]
 
 
 def _char_w(font):

@@ -25,7 +25,7 @@ from tkinter import messagebox
 import aipet as core
 import aipetlib.ui.theme as theme
 from aipetlib.ui import addin_messages as addin_message_ui
-from aipetlib.runtime import diagnostics, paths, preferences
+from aipetlib.runtime import diagnostics, paths, preferences, perf
 from aipetlib.runtime import settings as runtime_settings
 from aipetlib.agents.tracker import NetworkTracker
 import aipet_guide
@@ -81,10 +81,11 @@ def single_instance():
 
 
 def launch_command():
+    suffix = " " + perf.FLAG if perf.enabled() else ""
     if getattr(sys, "frozen", False):
-        return f'"{sys.executable}"'
+        return f'"{sys.executable}"' + suffix
     pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
-    return f'"{pyw if os.path.exists(pyw) else sys.executable}" "{os.path.abspath(__file__)}"'
+    return f'"{pyw if os.path.exists(pyw) else sys.executable}" "{os.path.abspath(__file__)}"' + suffix
 
 
 def open_path(path):
@@ -146,7 +147,7 @@ def refresh_autostart_path():
             import winreg
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
                 current = winreg.QueryValueEx(k, "AIPet")[0]
-            if os.path.normcase(str(current).strip('" ')) != os.path.normcase(sys.executable):
+            if os.path.normcase(str(current).strip()) != os.path.normcase(launch_command()):
                 set_autostart(True)
     except Exception as e:
         diagnostics.log_error(f"autostart path: {e!r}")
@@ -237,7 +238,9 @@ class TrayApp:
         # Schedule first: a queued confirmation may enter wait_window's nested event loop.
         # Other alerts and UI work must keep arriving while that confirmation waits.
         self.root.after(250, self.pump)
-        self.pet.addin_snapshot = self.addins.messages.snapshot()
+        self._message_revision, rows = self.addins.messages.snapshot_since(getattr(self, "_message_revision", None))
+        if rows is not None:
+            self.pet.addin_snapshot = rows
         catalog = self.addins.entries()
         if catalog != self._addin_catalog_seen:
             self._addin_catalog_seen = catalog
@@ -743,6 +746,7 @@ class TrayApp:
         open_path(paths.HOME_DIR)
 
     def quit(self):
+        perf.flush()
         if getattr(self, "addins", None):
             self.addins.stop()
         if getattr(self, "agent_tracker", None):

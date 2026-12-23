@@ -57,8 +57,9 @@ class AgentWindows:
         answer last cached on it (by pump, the menus and the toggles)."""
         app = self.app
         if threading.current_thread() is getattr(app, "_tk_thread", threading.main_thread()):
-            self.cached_open = bool(self.open_windows())
-            tracker.set_active(self.cached_open)  # full histories only while a window shows them
+            wins = self.open_windows()
+            self.cached_open = bool(wins)
+            tracker.set_active(self.cached_open, {key for w in wins.values() for key, _, _ in w.blocks})
         return self.cached_open
 
     def separate(self):
@@ -136,7 +137,6 @@ class AgentWindows:
         mode, that session's own window (key None: every session's)."""
         app = self.app
         wins = self.open_windows()
-        tracker.set_active(True)  # full histories for the window (it reads what the tracker publishes)
         new = lambda k, pinned, n=0: agent_window.AgentNetworkWindow(  # noqa: E731
             app.root, app.pet, k, pinned=pinned, on_options=self.options_changed, cascade=n, at=at)
         if not self.separate():
@@ -146,13 +146,16 @@ class AgentWindows:
                 win.raise_()
             else:
                 wins["*"] = new(key, False)
+            self.is_open()
             return
         keys = [key] if key else [i["key"] for i in agent_common.candidate_sessions(app.pet._last_items)][:6]
         if not keys:  # no session yet: one window that waits for the first
             wins["*"] = wins.get("*") or new(None, False)
+            self.is_open()
             return
         for n, k in enumerate(keys):
             if k in wins:
                 wins[k].raise_()
             else:
                 wins[k] = new(k, True, len(wins) + n)
+        self.is_open()

@@ -14,6 +14,7 @@ from ..agents import context as agent_context
 from ..addin_messages import LEVELS, for_items, unread_summary
 from ..runtime import preferences
 from . import font_metrics
+from .pet_canvas import PetCanvas
 from . import pet_style
 from . import sprites
 from . import theme
@@ -33,7 +34,7 @@ class PetView:
         self.usage_extra = pet_style.USAGE_GUTTER
         self._usage_hover = None
         self._usage_details = {}
-        c = self.canvas = tk.Canvas(app.frame, width=pet_style.px(pet_style.CANVAS_W + pet_style.USAGE_GUTTER), height=pet_style.px(pet_style.CANVAS_H), bg=pet_style.TRANSPARENT,
+        c = self.canvas = PetCanvas(app.frame, width=pet_style.px(pet_style.CANVAS_W + pet_style.USAGE_GUTTER), height=pet_style.px(pet_style.CANVAS_H), bg=pet_style.TRANSPARENT,
                                     highlightthickness=0, bd=0)
         c.bind("<ButtonPress-1>", app.pointer.press)
         c.bind("<B1-Motion>", app.pointer.move)
@@ -74,15 +75,18 @@ class PetView:
         self.canvas.destroy()
 
     def draw(self, t):
+        """Paint this pet and return its contribution to the row's width change."""
+        delta = 0
         c = self.canvas
-        c.delete("all")
+        c.begin_frame()
+        c.offset(pet_style.BADGE_GUTTER, -pet_style.TOP_TRIM)
         if preferences.STYLE["v"] == "cat":
             self._draw_cat(t)
         elif preferences.STYLE["v"] == "mole":
             self._draw_mole(t)
         else:
             self._draw_robot(t)
-        c.move("all", pet_style.BADGE_GUTTER, -pet_style.TOP_TRIM)  # drop the empty top strip
+        c.offset(0, 0)
         min_x = self._draw_badges()
         addin_x = self._draw_addin_bubble(min_x)
         if addin_x is not None:
@@ -91,17 +95,15 @@ class PetView:
         # compact mode, expanded: the badges stand in a column snapped to the pet's left; widen the canvas to the left
         # for it (the overlay is anchored bottom-right, so the pet itself doesn't move)
         gutter = int(math.ceil(-min_x)) + 1 if min_x is not None and min_x < 0 else 0
-        if gutter:
-            c.move("all", gutter, 0)
         if gutter != getattr(self, "gutter", 0) or extra != getattr(self, "usage_extra", 0):
             delta = pet_style.px(pet_style.CANVAS_W + gutter + extra) - pet_style.px(pet_style.CANVAS_W + getattr(self, "gutter", 0) + getattr(self, "usage_extra", 0))
             self.gutter = gutter
             self.usage_extra = extra
             c.config(width=pet_style.px(pet_style.CANVAS_W + gutter + extra))
             delta += self.app.placement.sync_usage_padding()
-            self.app.placement.shift_for_width(delta)  # update the canvas and shared margin in the same redraw
-        self._finish()
+        c.present(gutter, preferences.SCALE["v"])
         self._update_usage_hover()
+        return delta
 
     def addin_rows(self):
         rows = getattr(self.app, 'addin_snapshot', [])
@@ -109,7 +111,11 @@ class PetView:
         return for_items(rows, items)
 
     def _draw_addin_bubble(self, badge_left=None):
-        summary = unread_summary(self.addin_rows())
+        snapshot = getattr(self.app, "addin_snapshot", None)
+        if snapshot is None or snapshot is not getattr(self, "_alerts", None) or self.data is not getattr(self, "_alert_data", None):
+            self._alerts, self._alert_data = snapshot, self.data
+            self._alert_summary = unread_summary(self.addin_rows())
+        summary = self._alert_summary
         if summary is None:
             return None
         level, count = summary
@@ -167,8 +173,8 @@ class PetView:
         return max(pet_style.USAGE_GUTTER, extra)
 
     def _update_usage_hover(self):
-        # Animation recreates canvas items. Track the reading under the pointer
-        # instead of item Enter/Leave events, which would flicker every frame.
+        if not self._usage_details and not self._usage_hover:
+            return
         c = self.canvas
         if not c.winfo_ismapped():
             self._usage_hover = None
@@ -190,20 +196,6 @@ class PetView:
     def _completion_seal(self, x, y):
         self.canvas.create_oval(x - 9, y - 9, x + 9, y + 9, fill="#dcfce7", outline="#15803d", width=1)
         self._mark("ok", x, y)
-
-    def _finish(self):
-        """Apply the overall size: everything is drawn at 92x122 and scaled here (line widths too)."""
-        s = preferences.SCALE["v"]
-        if abs(s - 1) < 0.01:
-            return
-        c = self.canvas
-        c.scale("all", 0, 0, s, s)
-        for it in c.find_all():
-            if c.type(it) in ("line", "oval", "polygon", "arc", "rectangle"):
-                try:
-                    c.itemconfigure(it, width=max(1.0, float(c.itemcget(it, "width")) * s))
-                except tk.TclError:
-                    pass
 
     def _draw_tag(self):
         c = self.canvas
@@ -528,7 +520,7 @@ class PetView:
 
     def _put(self, key, image, w, h, x, y, anchor="nw", tags=()):
         """Draw a PIL image scaled to w x h (final pixels) at canvas point (x, y). Canvas coordinates are at base size
-        and _finish() scales them by SCALE, which is why rectangles use w / SCALE. See RECT_SPRITES."""
+        and PetCanvas scales them by SCALE, which is why rectangles use w / SCALE. See RECT_SPRITES."""
         c = self.canvas
         if not pet_style.RECT_SPRITES:
             c.create_image(x, y, image=sprites.sprite_photo(key, image, w, h), anchor=anchor, tags=tags)
@@ -577,7 +569,7 @@ class PetView:
         rw0, rh0 = rm["size"]
         members = self.data.get("members")
         if members:  # compact mode: a robot per session, each in its own state; the front one is the focus
-            heads = pet_style.HEAD_LAYOUTS[len(members)]
+            heads = self.data.get("heads") or pet_style.HEAD_LAYOUTS[len(members)]
             sessions = members[1:] + members[:1]
             states = [(m["state"], self.app.ack.get(m["key"], False)) for m in members[1:]] + [(st, self.acked)]
         else:  # one session: the main robot in front, its subagents smaller beside it, all in the session's state

@@ -12,6 +12,7 @@ class FakeWindow:
         self.key, self.pinned, self.cascade, self.at, self.open = key, pinned, cascade, at, True
         self.on_options = on_options
         self.shown, self.options = [], None
+        self.blocks = [(key, {}, {})] if key else []
         self.win = SimpleNamespace(geometry=lambda: "600x400+10+20")
         FakeWindow.made.append(self)
 
@@ -23,6 +24,7 @@ class FakeWindow:
 
     def show_session(self, key):
         self.shown.append(key)
+        self.blocks = [(key, {}, {})]
 
     def raise_(self):
         pass
@@ -35,6 +37,7 @@ class FakeWindow:
 class AgentWindowsTests(unittest.TestCase):
     def setUp(self):
         from aipetlib.app import agent_windows
+        self.addCleanup(agent_windows.tracker.set_active, False)
         FakeWindow.made = []
         for target, name, value in ((agent_windows.agent_window, "AgentNetworkWindow", FakeWindow),
                                     (agent_windows.runtime_settings, "save_setting", MagicMock())):
@@ -52,8 +55,11 @@ class AgentWindowsTests(unittest.TestCase):
         self.app.pet.cfg[OPTIONS_KEY] = {"separate": on}
 
     def test_one_window_for_every_session_switches_session(self):
+        from aipetlib.agents import tracker
         self.windows.show("cc:a")
+        self.assertEqual(tracker._VISIBLE, {"cc:a"})
         self.windows.show("cc:b")
+        self.assertEqual(tracker._VISIBLE, {"cc:b"})
         self.assertEqual([w.key for w in FakeWindow.made], ["cc:a"])
         self.assertEqual(FakeWindow.made[0].shown, ["cc:b"])
         self.assertTrue(self.windows.is_open())

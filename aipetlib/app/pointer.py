@@ -33,6 +33,10 @@ class Pointer:
                 if not c.winfo_ismapped():
                     continue
                 ox, oy = c.winfo_rootx(), c.winfo_rooty()
+                if isinstance(c, tk.Canvas) and not (
+                        -margin <= x - ox <= c.winfo_width() + margin and
+                        -margin <= y - oy <= c.winfo_height() + margin):
+                    continue
                 boxes = [c.bbox(t) for t in ("hit", "ans", "badge", "usage", "addin") if c.find_withtag(t)] or [c.bbox("all")]  # mole/cat: all
             except tk.TclError:
                 continue

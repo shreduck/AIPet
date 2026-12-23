@@ -46,7 +46,8 @@ class LocalSFTP:
         result = []
         for entry in self.path(name).iterdir():
             attrs = entry.stat()
-            result.append(SimpleNamespace(filename=entry.name, st_mtime=attrs.st_mtime, st_mode=attrs.st_mode))
+            result.append(SimpleNamespace(filename=entry.name, st_mtime=attrs.st_mtime, st_mode=attrs.st_mode,
+                                          st_size=attrs.st_size))
         return result
 
     def posix_rename(self, source, target):
@@ -71,6 +72,25 @@ class SSHTests(unittest.TestCase):
                 return None, io.BytesIO(json.dumps(config).encode()), None
 
         return ssh_transport.RemotePet(Client(), sftp, cache), sftp.path(config_path)
+
+    def test_settled_sessions_skip_reads_until_changed(self):
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            remote, _ = self._remote(tmp)
+            remote.install()
+            path = remote.sftp.path(remote.base) / "sessions" / "s.json"
+            row = dict(id="s", state="done", agent="claude", updated=time.time())
+            path.write_text(json.dumps(row))
+            os.utime(path, (time.time() - 10,) * 2)
+            controls = (False, False, 10)
+            self.assertEqual(remote.poll(controls, [])[0]["state"], "done")
+            with patch.object(remote, "_read", wraps=remote._read) as read:
+                self.assertEqual(remote.poll(controls, [])[0]["state"], "done")
+                self.assertFalse(any(c.args[0].endswith("/s.json") for c in read.call_args_list))
+            path.write_text(json.dumps(dict(row, state="idle")))
+            self.assertEqual(remote.poll(controls, [])[0]["state"], "idle")
+            path.write_text(json.dumps(row))
+            self.assertEqual(remote.poll(controls, [])[0]["state"], "done")
 
     def test_pinned_host_is_checked_before_sending_password(self):
         try:

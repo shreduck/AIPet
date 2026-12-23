@@ -299,7 +299,7 @@ def _mac_menu_spec(app, settings=False):
                      help="Saves a report you can attach to a bug report."),
                 item("Open config folder", app.open_config, help="Where AIPet keeps its settings and logs."),
                 item("Log hook events (debug)", app.toggle_debug, checked=os.path.exists(paths.DEBUG_FLAG),
-                     help="Writes what the hooks report to events.log (no prompt text), and slow UI moments to perf.log."),
+                     help="Writes hook events to events.log. Launch with --debug-perf for separate performance timings."),
             ]),
         ]),
         None,
@@ -354,7 +354,7 @@ def _live_spec(app, item, settings=False):
                                enabled=False)]
         entries += [item(f"• {a}", enabled=False) for a in agents]
         entries += [None, item("Agent network...", lambda k=d.get("key"): app.agent_windows.show(k))]
-        said = session_text.last_said(d)  # the newest reply phrase or your latest prompt, from the transcript
+        said = d["_last_said"] if "_last_said" in d else session_text.last_said(d)
         who = "Codex" if d.get("agent") == "codex" else "Claude"
         said_text = (f"{who if said[0] == 'ai' else 'You'}: “{said[1]}”" if said else "")
         if said_text:
