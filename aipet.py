@@ -41,6 +41,7 @@ import tkinter as tk
 import aipet_usage as usage
 from aipetlib.ui.permission_card import PermissionCard
 from aipetlib.ui.pet_view import PetView
+from aipetlib.ui.session_pipes import SessionPipes
 from aipetlib.ui import font_metrics
 from aipetlib.mac_panels import MacPetWindow
 from aipetlib.click_through import ClickThroughController
@@ -162,6 +163,7 @@ class PetApp:
         self.stack.pack(side="top", anchor="e")
         self.frame = tk.Frame(root, bg=TRANSPARENT)
         self.placement = Placement(self)  # where the window sits, and the shared right margin
+        self.pipes = SessionPipes(self)
         self.pointer = Pointer(self)  # dragging, clicks and click-through
         self.appearance = Appearance(self)
         self.tooltips = Tooltips(self)
@@ -401,6 +403,7 @@ class PetApp:
                 self.placement.sync_usage_padding()
                 self.placement.reposition()
 
+            self.pipes.update(items)
             self.sync_bubbles(real)
             if self.wb and not self.context_menu_spec:
                 self.menu.entryconfigure(self.wb_menu_index, label="Workbench: " + self.wb.status)

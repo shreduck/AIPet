@@ -11,6 +11,7 @@ import time
 import aipet_usage as usage
 from .text import phrase
 from . import permissions
+from .lineage import desktop_links
 from .runtime import paths, preferences
 
 _PID_CACHE = {}
@@ -300,16 +301,21 @@ def read_claude_code_sessions(cfg, ssh_records=()):
             # its Claude Code / Codex process is gone without a Stop or SessionEnd (the app was closed, or Cowork moved
             # the conversation to a new session): show it as done, so the done timeout clears it
             rec = dict(rec, state="done", message="", request={}, changed=rec.get("updated", 0))
+        parent = None
         if rec.get("agent") == "codex":
             from aipet_hook_runtime.codex import session_meta
             from .codex_questions import question_snapshot, reconcile_questions
             rollout = transcript_file(rec)
-            originator = str(session_meta(rollout).get("originator") or "")
+            meta = session_meta(rollout)
+            parent = meta.get("forked_from_id")
+            originator = str(meta.get("originator") or "")
             if originator.lower() == "codex desktop":
                 # Desktop also reports source=vscode; originator identifies its
                 # actual host, independently of inherited hook environment.
                 rec = dict(rec, entry=originator, ide="")
             rec = reconcile_questions(rec, question_snapshot(rollout))
+        elif not ssh_key and "desktop" in str(rec.get("entry")).lower():
+            parent = desktop_links.read().get(sid)
         if rec.get("state") == "working" and turn_interrupted(rec):
             # You stopped the turn (Esc / the stop button). Claude Code sends no hook event for that, only a line in
             # its transcript, so the session would look busy until your next message.
@@ -372,6 +378,8 @@ def read_claude_code_sessions(cfg, ssh_records=()):
             "usage": [r for r in usage.load(path) if cfg.get("claude_oauth_usage", False) or not r.get("provider", "").startswith("Claude Code account")] if path else [],
             "updated": rec.get("updated", 0),
         })
+        if not ssh_key and isinstance(parent, str) and parent and parent != sid:
+            items[-1]["parent_session_id"] = parent
         if ssh_key:
             items[-1]["ssh_connection"] = rec["ssh_connection"]
             items[-1]["ssh_approvals"] = bool(rec.get("ssh_approvals"))

@@ -55,6 +55,23 @@ class PermissionQueueTests(unittest.TestCase):
             self.event("PreToolUse", call(i, cmd))
         return [self.event("PermissionRequest", call(i, cmd)) for i, cmd in ((1, "rm a"), (2, "rm b"))]
 
+    def test_stop_with_background_shell_and_internal_agent_stop(self):
+        task = {"id": "shell1", "type": "shell", "status": "running", "command": "private"}
+        self.event("Stop", {"session_id": "s", "background_tasks": [task]})
+        self.event("SubagentStop", {"session_id": "s", "agent_id": "internal", "background_tasks": [task]})
+        self.assertEqual(self.record()["state"], "working")
+        self.assertFalse(self.record()["agents"])
+        self.assertNotIn("private", str(self.record()))
+        self.event("Stop", {"session_id": "s", "background_tasks": []})
+        self.assertEqual(self.record()["state"], "done")
+
+    def test_stop_recovers_missing_agent_start_and_excludes_stopping_agent(self):
+        task = {"id": "worker", "type": "subagent", "agent_type": "tester", "status": "running"}
+        self.event("Stop", {"session_id": "s", "background_tasks": [task]})
+        self.assertEqual(self.record()["agent_types"], {"worker": "tester"})
+        self.event("SubagentStop", {"session_id": "s", "agent_id": "worker", "background_tasks": [task]})
+        self.assertEqual(self.record()["state"], "done")
+
     def test_prompts_queue_and_link_to_their_tool_calls(self):
         first, second = self.ask_two()
         rec = self.record()

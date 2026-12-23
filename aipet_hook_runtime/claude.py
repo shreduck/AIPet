@@ -1,6 +1,27 @@
 """Claude event interpretation; shared record construction lives in events."""
 
 
+def background_work(ctx):
+    """Reconcile the parent task registry, excluding the agent currently stopping."""
+    tasks = ctx.data.get("background_tasks")
+    if not isinstance(tasks, list):
+        return bool(ctx.prev.get("background_work")) if ctx.event == "SubagentStop" else False
+    active = False
+    for task in tasks:
+        if not isinstance(task, dict) or task.get("status") in ("completed", "failed", "killed", "cancelled", "done"):
+            continue
+        task_id = str(task.get("id") or "")
+        if not task_id or (ctx.event == "SubagentStop" and task_id == ctx.aid):
+            continue
+        if task.get("type") == "subagent" or task.get("agent_type"):
+            ctx.agents[task_id] = ctx.t_now
+            if task.get("agent_type"):
+                ctx.agent_types[task_id] = str(task["agent_type"])[:40]
+        else:
+            active = True
+    return active
+
+
 def notification(ctx, transition):
     msg = ctx.data.get("message", "") or ""
     ntype = ctx.data.get("notification_type", "") or ""

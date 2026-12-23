@@ -5,6 +5,7 @@ import sys
 import tkinter as tk
 
 from .. import permissions
+from ..text import session_name
 from ..runtime import diagnostics
 from ..integrations import ssh, targets
 from ..ui import sprites
@@ -67,10 +68,10 @@ class Approvals:
     def open_session_editor(self, item):
         key = permissions.session_approval_key(item)
         if key and permissions.supports_session_approvals(item):
-            label = " · ".join(x for x in (item.get("title"), item.get("conv"), item.get("where")) if x)
-            self.open_editor(key, label or "SSH session", inherit_key=permissions.auto_approve_key_for(item))
+            self.open_editor(key, session_name(item), inherit_key=permissions.auto_approve_key_for(item),
+                             host=item.get("where"))
 
-    def open_editor(self, key, label, *, inherit_key=None):
+    def open_editor(self, key, label, *, inherit_key=None, host=None):
         """The rules window of one hook config: on/off, Allow all, and a whitelist and a blacklist of regexes."""
         app = self.app
         wins = self.editors
@@ -111,7 +112,10 @@ class Approvals:
         inherit = tk.BooleanVar(value=bool(inherit_key and override is None))
 
         tk.Label(body, text="AUTO APPROVAL", fg=accent, font=(sprites.MONO_FAMILY, 9, "bold")).pack(anchor="w")
-        tk.Label(body, text=label, font=(sprites.MONO_FAMILY, 17, "bold")).pack(anchor="w", pady=(3, 6))
+        tk.Label(body, text=label, justify="left", wraplength=640,
+                 font=(sprites.MONO_FAMILY, 17, "bold")).pack(anchor="w", pady=(3, 6))
+        if host:
+            tk.Label(body, text=host, fg=grey, wraplength=640, justify="left").pack(anchor="w")
         tk.Label(body, fg=grey, justify="left", wraplength=640, font=(sprites.MONO_FAMILY, 9),
                  text="Choose which requests can continue without asking.\nRequests outside your rules still need your approval."
                  ).pack(anchor="w", pady=(0, 14))
@@ -220,7 +224,7 @@ class Approvals:
         def confirm(rules, effective, description):
             try:
                 self.warn(label, effective, parent=win, on_result=lambda accepted: finish_save(rules, accepted),
-                          ssh=key.removeprefix("codex:").startswith("ssh:"), scope=description)
+                          ssh=key.removeprefix("codex:").startswith("ssh:"), scope=description, host=host)
             except Exception as exc:
                 pending["value"] = False
                 if win.winfo_exists():
@@ -283,7 +287,7 @@ class Approvals:
             win._mouse_bridge = mac_statusbar.PanelMouseBridge(win)
             win.bind("<Destroy>", lambda event: win._mouse_bridge.close() if event.widget is win else None, add="+")
 
-    def warn(self, label, rules, parent=None, on_result=None, *, ssh=False, scope=None):
+    def warn(self, label, rules, parent=None, on_result=None, *, ssh=False, scope=None, host=None):
         app = self.app
         scope = scope or "every session there"
         if rules.get("allow_all"):
@@ -299,8 +303,14 @@ class Approvals:
             what = (f"Requests from {label} that match your {n} whitelist pattern{'s' if n != 1 else ''} will be "
                     f"approved according to your list precedence. {priority} This applies in {scope}, including "
                     "subagents. A loose pattern can approve more than you meant: check them carefully.")
+        session_title = label if scope == "this SSH session" else None
+        if session_title:
+            heading = "Auto approve everything?" if rules.get("allow_all") else "Turn on auto approval?"
+            if host:
+                heading += f"  ·  {host}"
         return theme.themed_dialog(
             parent if parent is not None else app.root, "AIPet - auto approve", kind="warning", heading=heading,
+            session_title=session_title,
             text=(what + ("\n\nSSH hosts apply the change when connected and synced.\n\n" if ssh else
                            "\n\nIt takes effect immediately for running sessions and only while AIPet is running.\n\n")
                   + ("Change it in Live Management under this session." if scope == "this SSH session" else

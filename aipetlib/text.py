@@ -2,6 +2,16 @@
 import time
 
 
+def session_name(item):
+    """Use the conversation label selected in settings, falling back to the pet's title."""
+    for field in ("conv", "title"):
+        name = " ".join(str(item.get(field) or "").split())
+        if name:
+            return name
+    sid = item.get("session_id")
+    return f"Session #{str(sid)[-6:]}" if sid else "Session"
+
+
 def phrase(text, limit=140):
     """The last sentence-ish bit of a message, on one line."""
     lines = [ln.strip(" #>*-`") for ln in str(text).strip().splitlines() if ln.strip(" #>*-`")]

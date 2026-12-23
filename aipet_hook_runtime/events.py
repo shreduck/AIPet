@@ -149,6 +149,11 @@ def _update_session(hook, path, target, event, data, wsl, auto=None):
 
 
 def _interpret_event(ctx, transition):
+    background = False
+    if ctx.hook.AGENT == "claude" and ctx.event in ("Stop", "SubagentStop"):
+        background = claude.background_work(ctx)
+    ctx.background_work = background
+    busy = bool(ctx.agents) or background
     if ctx.event == "PermissionRequest" and ctx.auto:  # answered "allow" right away: never shows as "needs you"
         if not [r for r in transition.requests if r.get("source") != "transcript"]:
             transition.state, transition.message = ("working", "") if ctx.prev.get("state") != "needs_input" or transition.wait_agent == ctx.aid else (transition.state, transition.message)
@@ -195,7 +200,7 @@ def _interpret_event(ctx, transition):
     elif ctx.event == "Stop":
         if ctx.prev.get("state") == "error" and transition.error_kind:
             pass  # a StopFailure just ended this turn: keep showing why it stopped
-        elif ctx.agents:  # the turn is over but background subagents are still running: not done yet
+        elif busy:
             if ctx.prev.get("state") != "needs_input":
                 transition.state, transition.message = "working", ""
             transition.main_stopped = True
@@ -209,11 +214,11 @@ def _interpret_event(ctx, transition):
         if mine:
             transition.requests = [r for r in transition.requests if r not in mine]
             if ctx.prev.get("state") == "needs_input" and not [r for r in transition.requests if r.get("source") != "transcript"]:
-                transition.state, transition.message, transition.wait_agent = ("done", "", "") if not ctx.agents and transition.main_stopped else ("working", "", "")
+                transition.state, transition.message, transition.wait_agent = ("done", "", "") if not busy and transition.main_stopped else ("working", "", "")
                 transition.main_stopped = transition.main_stopped and transition.state != "done"
             elif transition.requests:
                 transition.message, transition.wait_agent = ctx.hook.permission_message(transition.requests[0]), transition.requests[0].get("agent", "")
-        if not ctx.agents and transition.main_stopped and ctx.prev.get("state") == "working":
+        if not busy and transition.main_stopped and ctx.prev.get("state") == "working":
             transition.state, transition.message, transition.main_stopped = "done", "", False  # the last background agent finished and the main one is idle
     else:
         ctx.hook.debug_log(os.path.dirname(ctx.target), ctx.event, ctx.data, ctx.prev.get("state"), "(ignored)")
@@ -301,6 +306,8 @@ def _write_session(ctx, transition):
         "updated": now,
         "changed": now if transition.state != ctx.prev.get("state") else ctx.prev.get("changed", now),
     }
+    if ctx.background_work and transition.main_stopped:
+        record["background_work"] = True
     ctx.hook.debug_log(os.path.dirname(ctx.target), ctx.event, ctx.data, ctx.prev.get("state"), transition.state)
     ctx.hook.write_atomic(ctx.path, record)
     return ctx.aid

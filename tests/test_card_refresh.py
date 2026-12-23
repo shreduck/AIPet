@@ -26,6 +26,14 @@ class CardRefreshTests(unittest.TestCase):
         return dict({"key": "k", "state": "needs_input", "title": "proj", "changed": 1.0, "session_id": "s",
                      "request": {"id": rid, "kind": "question", "questions": [{"question": "Which?"}]}}, **extra)
 
+    def test_conversation_rename_refreshes_the_heading_in_both_modes(self):
+        for compact in (True, False):
+            self.card.app.cfg["compact"] = compact
+            self.card._render.reset_mock()
+            self.card.update(self.item(conv="Review changes"))
+            self.card.update(self.item(conv="Check results"))
+            self.assertEqual(self.card._render.call_count, 2)
+
     def test_an_unchanged_card_only_ticks(self):
         for _ in range(5):
             self.card.update(self.item())

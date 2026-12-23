@@ -96,12 +96,22 @@ class QuestionOverlayGuiTests(unittest.TestCase):
 
     def test_readonly_codex_options_and_native_destination_click(self):
         self.show(self.question())
+        self.window.item["conv"] = "Review deployment options"
+        self.window.prompt.draw()
+        self.root.update()
         texts = self.texts()
+        self.assertIn("Review deployment options", texts)
         self.assertIn("Local — Keep the fixture on this computer", texts)
         self.assertIn("Remote — Use another computer", texts)
         self.assertIn("# answer this question in Codex · go to window opens the session", texts)
         self.assertEqual([label for label, _ in self.window.prompt.options], ["full card", "go to window"])
-        self.click(self.window.prompt.opt_labels[1])
+        destination = self.window.prompt.opt_labels[1]
+        self.click(destination)
+        if sys.platform != "darwin":
+            # The native Mac bridge sends both events. Tk hands off focus on release.
+            self.assertEqual(self.destinations, [])
+            destination.event_generate("<ButtonRelease-1>", x=4, y=4)
+            self.root.update()
         self.assertEqual(self.destinations, [("session", "isolated-fixture")])
         self.assertEqual(self.sent, [])
         self.assertFalse(self.window.prompt.overlay_open)

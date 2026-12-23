@@ -81,6 +81,7 @@ class TimedApproveTests(unittest.TestCase):
         with patch.object(answers_module.theme, "themed_dialog", return_value=False) as ask:
             self.assertFalse(app.answers.start_timed(item))
         self.assertIn("15 min", ask.call_args.kwargs["heading"])
+        self.assertEqual(ask.call_args.kwargs["session_title"], "PdfBox")
         self.assertFalse(ask.call_args.kwargs["enter_confirms"])  # Enter must not start it
         self.assertIn(("Approve all", True, "primary"), ask.call_args.kwargs["buttons"])
         self.assertIn(("Pause on blacklist", "blacklist", "warning"), ask.call_args.kwargs["buttons"])

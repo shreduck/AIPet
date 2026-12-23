@@ -65,7 +65,10 @@ def show(parent, rows, on_close=None, screen=None, options=None, on_options=None
     header.pack(fill='x')
     beacon = WarningBeacon(header)
     pack(beacon.canvas, side='right', padx=(8, 0))
-    component(tk.Label(header, text='Add-in alerts', font=(theme.UI_FONT, 14, 'bold'), anchor='w'), (14, 'bold')).pack(fill='x')
+    heading = component(tk.Label(header, text='Add-in alerts', font=(theme.UI_FONT, 16, 'bold'),
+                                 anchor='w', justify='left', wraplength=560), (16, 'bold'), wraplength=560)
+    heading.pack(fill='x')
+    heading.bind('<Configure>', lambda event: heading.configure(wraplength=max(80, event.width)))
     subtitle = component(tk.Label(header, text='Full report · values stay censored until you use an eye control.',
              font=(theme.UI_FONT, 9), fg=theme.T['muted'], anchor='w', wraplength=560,
              justify='left'), (9,), wraplength=560)
@@ -298,6 +301,8 @@ def show(parent, rows, on_close=None, screen=None, options=None, on_options=None
             render(carousel.current())
             text.yview_moveto(0)
             current = carousel.current()[0]['messages'][0]
+            context = (current.get('report') or {}).get('context') or {}
+            heading.configure(text=context.get('conversation_title') or context.get('project') or 'Add-in alerts')
             win.title(f"AIPet · {current['title']} · {warning_timestamp(current)}")
 
     def append_rows(rows):

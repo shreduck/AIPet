@@ -7,9 +7,18 @@ import aipet
 from aipetlib.app import presentation
 from aipetlib.app.pointer import Pointer
 from aipetlib.ui import pet_view
+from aipetlib.ui.session_pipes import connections
 
 
 class CompactPriorityTests(unittest.TestCase):
+    def test_pipes_link_visible_children_only_on_the_same_host(self):
+        root = dict(key="a", session_id="1", agent="claude")
+        child = dict(root, key="b", session_id="2", parent_session_id="1")
+        grandchild = dict(child, key="c", session_id="3", parent_session_id="2")
+        other = dict(child, key="d", session_id="4", distro="other")
+        self.assertEqual(connections([root, child, grandchild, other]), [("a", "b"), ("b", "c")])
+        self.assertEqual(connections([grandchild]), [])
+
     def test_errors_rank_below_every_other_state(self):
         app = object.__new__(aipet.PetApp)
         error = dict(key='bad', state='error', changed=999)
@@ -71,6 +80,8 @@ class RobotClickTests(unittest.TestCase):
         self.assertIsNone(self.pet._on_badge)
 
     def test_rendered_robots_carry_the_matching_session_keys(self):
+        self.pet.data["conv"] = "Validate the 4"
+        self.pet._text_w = MagicMock(return_value=45)
         self.pet.data['members'].append(dict(key='bad', state='error'))
         self.pet._put = MagicMock()
         self.pet._bubble = self.pet._mark = self.pet._draw_tag = MagicMock()
@@ -82,6 +93,9 @@ class RobotClickTests(unittest.TestCase):
                   and c.args[0][0] == 'robot']
         self.assertEqual([c.kwargs['tags'][-1] for c in robots], ['bot:side', 'bot:bad', 'bot:front'])
         self.assertEqual([c.args[0][1] for c in robots], ['ask', 'error', 'ask'])
+        label = self.pet.canvas.create_text.call_args.kwargs
+        self.assertEqual(label["text"], "Validate the 4")
+        self.assertEqual(label["tags"], ("ans",))
 
 
 if __name__ == '__main__':

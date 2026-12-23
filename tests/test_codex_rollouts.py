@@ -117,7 +117,7 @@ class CodexRolloutTests(unittest.TestCase):
         sessions.mkdir()
         for sid, meta, ide in (
                 ('desktop', {'originator': 'Codex Desktop', 'source': 'vscode'}, 'vscode'),
-                ('cli', {'originator': 'codex_cli_rs', 'source': 'cli'}, ''),
+            ('cli', {'originator': 'codex_cli_rs', 'source': 'cli', 'forked_from_id': 'desktop'}, ''),
                 ('extension', {'source': 'vscode'}, 'vscode')):
             rollout = self.rollout(4, f'rollout-2026-10-04T12-00-00-{sid}.jsonl', dict(meta, id=sid))
             record = {'id': sid, 'agent': 'codex', 'state': 'working', 'updated': self.now,
@@ -132,6 +132,7 @@ class CodexRolloutTests(unittest.TestCase):
         self.assertEqual(items['desktop']['entry'], 'Codex Desktop')
         self.assertEqual(items['desktop']['ide'], '')
         self.assertEqual(items['cli']['badges'], ['Codex CLI'])
+        self.assertEqual(items['cli']['parent_session_id'], 'desktop')
         self.assertEqual(items['extension']['badges'], ['Codex VS'])
         self.assertEqual(json.loads((sessions / 'desktop.json').read_text())['ide'], 'vscode')
 

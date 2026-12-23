@@ -8,6 +8,7 @@ import tkinter as tk
 
 from .. import permissions as permission_rules
 from ..prompt_navigation import PromptNavigation
+from ..text import session_name
 from ..runtime import diagnostics
 from ..runtime import paths
 from ..runtime import settings as runtime_settings
@@ -125,11 +126,10 @@ class Answers:
             except tk.TclError:
                 pass
         minutes = minutes or self.timed_minutes()
-        name = item.get("title") or "this session"
-        if item.get("conv"):
-            name += f" \u00b7 {item['conv']}"
-        if item.get("ssh_connection") and item.get("where"):
-            name += f" · {item['where']}"
+        title = session_name(item)
+        project = item.get("raw_title") or item.get("title")
+        context = " · ".join(x for x in (project, item.get("where")) if x and x != title)
+        name = f"{title} · {context}" if context else title
         from ..ui.approval_rules import RuleLists
         session_key = permission_rules.session_approval_key(item)
         key = session_key or permission_rules.auto_approve_key_for(item)
@@ -175,7 +175,8 @@ class Answers:
             return accepted
 
         result = theme.themed_dialog(
-            parent if parent is not None else app.root, "AIPet", kind="warning", heading=f"Auto approve {name} for {minutes} min?",
+            parent if parent is not None else app.root, "AIPet", kind="warning", session_title=title,
+            heading=f"Auto approve for {minutes} min?" + (f"  ·  {context}" if context else ""),
             text=(f"Choose a mode for the next {minutes} minutes. Approve all ignores both lists.\n"
                   "Pause on blacklist waits for you; Reject all in blacklist denies matching requests. "
                   "Both use the precedence switch below, even if normal auto approval is off or Allow all.\n"

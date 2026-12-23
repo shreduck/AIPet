@@ -10,6 +10,7 @@ import sys
 import tkinter as tk
 
 from .. import sessions
+from ..text import session_name
 from ..runtime import diagnostics
 from . import theme
 
@@ -192,9 +193,10 @@ def bezier(p0, p1, p2, p3, t):
 
 def session_label(item):
     who = "codex" if item.get("agent") == "codex" else ("cowork" if item.get("app") == "cowork" else "claude code")
-    name = item.get("title") or "session"
-    if item.get("conv"):
-        name += f" · {item['conv']}"
+    name = session_name(item)
+    project = item.get("raw_title") or item.get("title")
+    if project and project != name:
+        name += f" · {project}"
     return f"agent-network ▸ {name} · {who}"
 
 
@@ -355,7 +357,9 @@ class TextPopup:
         w.configure(bg=P["bg"])
         bar = tk.Frame(w, bg=P["bar"])
         bar.pack(fill="x")
-        head = tk.Label(bar, text="▍" + title, font=owner.f_bold, bg=P["bar"], fg=P["hi"], anchor="w", width=1)
+        name = session_name(owner.item) if owner.item else title
+        head = tk.Label(bar, text="▍" + name, font=owner.f_bold, bg=P["bar"], fg=P["hi"], anchor="w", width=1)
+        head.bind("<Configure>", lambda e: head.configure(wraplength=max(1, e.width - owner.px(8))))
         buttons = [("[copy]", self.copy)]
         if frameless:
             buttons += [("–", lambda: w.iconify()), ("□", lambda: toggle_maximize(w, self)), ("✕", self.close)]

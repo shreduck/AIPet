@@ -256,7 +256,7 @@ def retheme_all():
 
 
 def themed_dialog(root, title, text, buttons=(("OK", True, "primary"),), kind="info", heading=None, cancel=None,
-                  enter_confirms=True, on_result=None, content_builder=None, validate=None):
+                  enter_confirms=True, on_result=None, content_builder=None, validate=None, session_title=None):
     """An independently interactive card in the pet's style, in place of native
     message boxes. buttons: (label, value, 'primary' | 'danger' | 'secondary'), left to right; the first primary or
     danger one is the default (Enter, unless enter_confirms is False: then Enter cancels, for risky choices).
@@ -283,10 +283,15 @@ def themed_dialog(root, title, text, buttons=(("OK", True, "primary"),), kind="i
     body.pack(fill="both", expand=True, padx=18, pady=(12, 14))
     top = tk.Frame(body, bg=bg)
     top.pack(fill="x")
-    head = tk.Label(top, text=heading or title, bg=bg, fg=fg, anchor="w", font=(UI_FONT, 12, "bold"))
+    head = tk.Label(top, text=session_title or heading or title, bg=bg, fg=fg, anchor="w", justify="left",
+                    wraplength=(610 if content_builder else 410) if session_title else 0,
+                    font=(UI_FONT, 17 if session_title else 12, "bold"))
     head.pack(side="left", fill="x", expand=True)
     x = tk.Label(top, text="✕", bg=bg, fg=T["muted"], cursor="hand2", font=(UI_FONT, 11), padx=4)
     x.pack(side="right")
+    if session_title and heading:
+        tk.Label(body, text=heading, bg=bg, fg=fg, anchor="w", justify="left",
+                 wraplength=640 if content_builder else 440, font=(UI_FONT, 11, "bold")).pack(fill="x", pady=(4, 0))
     if kind in ("warning", "error"):
         tk.Label(body, text="warning" if kind == "warning" else "something went wrong", bg=bg, fg=accent, anchor="w",
                  font=(UI_FONT, 9, "bold")).pack(fill="x")

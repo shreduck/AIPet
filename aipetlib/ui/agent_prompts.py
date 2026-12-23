@@ -6,6 +6,7 @@ No application entry point is imported by this component.
 import tkinter as tk
 
 from .. import permissions as permission_rules
+from ..text import session_name
 from . import agent_common as common
 
 
@@ -72,7 +73,7 @@ class PromptPanel:
             self.chip.place(in_=window.graph.canvas, relx=1.0, rely=1.0, x=-window.px(170), y=-window.px(6), anchor="se")
         if req.get("id") != self.q_req:  # a new prompt: its first question, nothing picked yet
             self.q_req, self.q_index, self.q_state = req.get("id"), 0, {}
-        sig = (req.get("id"), str(req.get("questions")), window.theme, window.s, answerable,
+        sig = (req.get("id"), str(req.get("questions")), session_name(item), window.theme, window.s, answerable,
                permission_rules.supports_session_approvals(item),
                permission_rules.timed_grant_for(item) if ssh_prompt else None)
         if sig != self.sig:
@@ -131,8 +132,12 @@ class PromptPanel:
         pad = window.px(10)
         questions = req.get("questions") or []
         kind = "asks you" if req.get("kind") == "question" or questions else f"wants to run {req.get('tool') or 'a tool'}"
+        title = tk.Label(ov, text=session_name(item), font=window.f_bold, bg=P["node"], fg=P["hi"],
+                         anchor="w", justify="left", wraplength=window.px(560))
+        title.pack(fill="x", padx=pad, pady=(pad, 0))
+        self.wraps.append(title)
         top = tk.Frame(ov, bg=P["node"])
-        top.pack(fill="x", padx=pad, pady=(pad, 0))
+        top.pack(fill="x", padx=pad, pady=(window.px(2), 0))
         tk.Label(top, text=f"? {name} {kind}", font=window.f_bold, bg=P["node"], fg=P["red"], anchor="w").pack(
             side="left")
         fold = tk.Label(top, text="[esc] fold", font=window.f_small, bg=P["node"], fg=P["mu"], cursor="hand2")

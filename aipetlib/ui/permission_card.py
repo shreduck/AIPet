@@ -87,7 +87,8 @@ class PermissionCard:
                                        font=self.f(12, "bold"), padx=14, pady=8, anchor="e")
         top = self.header = tk.Frame(right, bg=bg)
         top.pack(fill="x")
-        self.head = tk.Label(top, bg=bg, fg=fg, anchor="w", font=self.f(15, "bold"))
+        self.head = tk.Label(top, bg=bg, fg=fg, anchor="w", justify="left", wraplength=400,
+                             font=self.f(17, "bold"))
         self.head.pack(side="left", fill="x", expand=True)
         close = tk.Label(top, text="\u2715", bg=bg, fg=muted, cursor="hand2", font=self.f(12), padx=4)
         close.pack(side="right")
@@ -336,7 +337,7 @@ class PermissionCard:
         grant = permissions.timed_grant_for(item) if show_timed else None
         visible_request = {key: value for key, value in req.items() if key != "ssh_wait_until"}
         return (item.get("state", "needs_input"), self.sent, getattr(self, "_sent_id", None),
-                json.dumps(visible_request, sort_keys=True, default=str), item.get("pending", 0), item.get("title"),
+                json.dumps(visible_request, sort_keys=True, default=str), item.get("pending", 0), textfmt.session_name(item),
                 tuple(r.get("id") for r in item.get("requests") or []),
                 item.get("where"), item.get("detail"), item.get("agent"), item.get("message"), bool(item.get("changed")),
                 can_answer, bool(self.app.answers.enabled(item)), json.dumps(stop, default=str),
@@ -375,6 +376,8 @@ class PermissionCard:
                 else f"Auto approve this session for {self.app.answers.timed_minutes() if minutes is None else minutes} min\u2026")
 
     def _render(self, item):
+        self.head.config(text=textfmt.session_name(item))
+        self.where.config(text=" · ".join(x for x in (item.get("where"), item.get("detail")) if x))
         self.blocked_banner.pack_forget()
         if not self.sent and item.get("state") == "needs_input" and permissions.blacklist_blocked(item):
             self.blocked_banner.pack(anchor="e", before=self.header, pady=(0, 8))
@@ -385,8 +388,6 @@ class PermissionCard:
         question = req.get("kind") == "question"
         self.status.config(text=("has a question for you" if question else "needs your permission")
                            + (f"  ·  {pending} prompts waiting" if pending > 1 else ""), fg=self.ACCENT)
-        self.head.config(text=item.get("title", "session"))
-        self.where.config(text=" \u00b7 ".join(x for x in (item.get("where"), item.get("detail")) if x))
         for widget in (self.ask, self.desc, self.code, self.qframe):
             widget.pack_forget()
         if question:
@@ -643,8 +644,6 @@ class PermissionCard:
         """A session that isn't asking anything: show what it's doing, with no answer buttons."""
         state = item.get("state")
         self.status.config(text=pet_style.LABELS.get(state, state or ""), fg=pet_style.COLORS.get(state, self.ACCENT))
-        self.head.config(text=item.get("title", "session"))
-        self.where.config(text=" · ".join(x for x in (item.get("where"), item.get("detail")) if x))
         for widget in (self.ask, self.desc, self.code):
             widget.pack_forget()
         if item.get("message"):

@@ -237,12 +237,12 @@ class PetView:
         if title:
             self._marquee(title, sub_font, y2, sub_fg, left, room)
 
-    def _marquee(self, text, font, y, fill, left, room):
+    def _marquee(self, text, font, y, fill, left, room, tags=()):
         """One line of the name tag: centred if it fits, else scrolling round like a ticker (characters drawn one by one
         and only while wholly inside the tag, since a Tk canvas can't clip text)."""
         c = self.canvas
         if self._text_w(font, text) <= room:
-            c.create_text(pet_style.PET_W / 2, y, text=text, fill=fill, font=font)
+            c.create_text(pet_style.PET_W / 2, y, text=text, fill=fill, font=font, tags=tags)
             return
         gap = self.BANNER_GAP
         loop_text = text + gap
@@ -257,7 +257,7 @@ class PetView:
                 if cx >= right:
                     break
                 if cx >= left and cx + cw <= right and not ch.isspace():
-                    c.create_text(cx, y, text=ch, anchor="w", fill=fill, font=font)
+                    c.create_text(cx, y, text=ch, anchor="w", fill=fill, font=font, tags=tags)
                 cx += cw
 
     def _cut(self, font, text, room):
@@ -653,7 +653,13 @@ class PetView:
                 x, y = cx0 - 27, top_main + 8
                 self._completion_seal(x, y)
             elif st == "needs_input":  # the answer bubble: check / cross / question mark (click it for the popup)
-                self._bubble(bx1 + 4, by1, bx2 - 6, by2, tail, "#fafafa", "#111827", tags=("ans",))
+                name = (self.data.get("conv") or self.data.get("title")) if members else None
+                left, right = (3, pet_style.PET_W - 3) if name else (bx1 + 4, bx2 - 6)
+                self._bubble(left, by1, right, by2, tail, "#fafafa", "#111827", tags=("ans",))
+                if name:
+                    self._marquee(" ".join(name.split()), sprites.mono(5), by1 + 5.5, "#111827",
+                                  left + 4, right - left - 8, tags=("ans",))
+                    by1 += 9
                 y, pulse = (by1 + by2) / 2, int(t * 2) % 3
                 if (self.data.get("request") or {}).get("kind") == "question":  # a question: just a bobbing "?"
                     self._mark("?", cx0 - 1, y - (1 if int(t * 3) % 2 else 0), tags=("ans",))
