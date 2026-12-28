@@ -356,23 +356,27 @@ class TrayApp:
                 or bool(theme.OPEN_DIALOGS) or self.root.grab_current() is not None)
 
     def show_ssh_intro(self):
-        if self.pet.cfg.get("ssh_intro_seen") is True:
+        connections = self.pet.ssh_connections
+        needs_component = not connections.available and any(p["enabled"] for p in connections.profiles())
+        seen = "ssh_component_notice_seen" if needs_component else "ssh_intro_seen"
+        if self.pet.cfg.get(seen) is True:
             return
         if self.startup_dialogs_open():
             self.root.after(1000, self.show_ssh_intro)
             return
 
         def dismissed(open_settings):
-            self.pet.cfg["ssh_intro_seen"] = True
-            runtime_settings.save_setting("ssh_intro_seen", True)
+            self.pet.cfg[seen] = True
+            runtime_settings.save_setting(seen, True)
             if open_settings:
                 self.show_settings()
                 self.show_ssh_settings()
 
         theme.themed_dialog(
-            self.root, "AIPet", heading="SSH hosts are now supported",
-            text="Follow Claude Code and Codex sessions on Linux and macOS hosts. "
-                 "Add a host under Settings → Integrations → SSH connections.",
+            self.root, "AIPet", heading="SSH component required" if needs_component else "Optional SSH connections",
+            text=("Your saved hosts are paused. Install the matching SSH component in SSH settings to reconnect."
+                  if needs_component else "Follow Claude Code and Codex sessions on Linux and macOS hosts. "
+                  "Set up SSH under Settings → Integrations → SSH connections."),
             buttons=(("Got it", False, "secondary"), ("SSH settings", True, "primary")),
             on_result=dismissed,
         )
@@ -756,6 +760,24 @@ class TrayApp:
 
 
 def main():
+    if "--selftest-ssh" in sys.argv:
+        import tempfile
+        from aipetlib.integrations import ssh_component
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
+            paths.HOME_DIR = home
+            if ssh_component.installed():
+                raise RuntimeError("Unexpected preinstalled SSH component")
+            pack = sys.argv[sys.argv.index("--selftest-ssh") + 1]
+            try:
+                ssh_component.install(pack)
+            except Exception:
+                import traceback
+                with open(pack + ".error.log", "w", encoding="utf-8") as log:
+                    traceback.print_exc(file=log)
+                sys.exit(1)
+            if not ssh_component.installed():
+                raise RuntimeError("SSH installation failed")
+        return
     if "--selftest-assets" in sys.argv:
         from aipet_selftest import check_assets
         output = sys.argv[sys.argv.index("--selftest-assets") + 1]

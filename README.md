@@ -193,6 +193,19 @@ Claude Code, kept in `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`):
 
 ## SSH sessions
 
+SSH is an optional download on Windows and macOS. The standard app and hooks work offline without it.
+Under **Settings → Integrations → SSH connections**, choose **Download SSH**. AIPet checks the package
+against the SHA-256 digest in your build before installing it under `~/.aipet/components/ssh`. It checks
+the installed files again before loading them. No system Python or administrator rights are needed.
+
+For offline installation, choose **Choose SSH ZIP…** and select the unopened `AIPet-ssh-windows-x64.zip`
+or `AIPet-ssh-mac-arm64.zip` from the same release. For local builds, use the ZIP generated next to
+the app in `dist`. The all-platforms bundle contains the standard apps only. Source installations use
+the dependencies in `requirements.txt`.
+
+Saved hosts and encrypted passwords survive upgrades. If the new build requires a different component,
+remote connections pause until you install it. Enabled hosts then reconnect automatically.
+
 Open **Settings → Integrations → SSH connections** to add a Linux or macOS host running Claude Code or Codex. Enter the host or an `ssh://host:port` URL, username, and password. AIPet verifies the server against your OpenSSH `known_hosts` file or a verified SHA256 fingerprint entered in Settings. The password is encrypted with AES-256-GCM. Windows Credential Locker or macOS Keychain holds the key.
 
 Save the connection and select **Install hooks**. The server needs Python 3 and OpenSSH-compatible SFTP. AIPet backs up existing provider settings it changes. Restart the remote agent after setup, and use `/hooks` in Codex to trust the installed hooks. Remote pets show session status and recent main-session transcript activity. The pet can relay individual approvals and Claude question answers when the corresponding Permissions toggle is enabled. Codex question replies happen in the SSH session.

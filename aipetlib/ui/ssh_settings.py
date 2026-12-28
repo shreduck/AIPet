@@ -2,7 +2,7 @@
 from concurrent.futures import Future
 import threading
 import tkinter as tk
-from tkinter import ttk
+from tkinter import ttk, filedialog
 
 from ..integrations import ssh
 from . import theme
@@ -55,17 +55,44 @@ class SSHSettings:
         buttons = tk.Frame(win)
         buttons.grid(row=3, column=0, sticky="ew", padx=12, pady=(6, 12))
         self.buttons = []
+        self.installers = []
+        if not connections.available:
+            self.note.set("SSH is optional. Install the matching component to use saved hosts or add a host.")
+            for label, action in (("Download SSH", self._download), ("Choose SSH ZIP…", self._choose)):
+                btn = tk.Button(buttons, text=label, command=action)
+                btn.pack(side="left", padx=(0, 6))
+                self.installers.append(btn)
         for name, action in (("New", self._new), ("Save", self._save), ("Remove", self._remove),
                              ("Reconnect", self._reconnect), ("Install hooks", self._install)):
             btn = tk.Button(buttons, text=name, command=action)
-            btn.pack(side="left", padx=(0, 6))
+            if connections.available:
+                btn.pack(side="left", padx=(0, 6))
             self.buttons.append(btn)
         tk.Button(buttons, text="Close", command=win.destroy).pack(side="right")
         theme.theme_window(win)
         self._tick()
         self.host_entry.focus_set()
 
+    def _choose(self):
+        source = filedialog.askopenfilename(parent=self.win, title="Choose the SSH component from this build",
+                                            filetypes=[("SSH component", "*.zip")])
+        if source:
+            self._download(source)
+
+    def _download(self, source=None):
+        self.note.set("Verifying SSH component…" if source else "Downloading and verifying SSH component…")
+        self._background(lambda: self.connections.install_component(source),
+                         lambda _: self.note.set("SSH installed. Enabled hosts will reconnect automatically."))
+
     def _refresh(self):
+        if self.installers and self.connections.available:
+            for button in self.installers:
+                button.destroy()
+            self.installers.clear()
+            for button in self.buttons:
+                button.pack(side="left", padx=(0, 6))
+        for button in self.installers:
+            button.config(state="disabled" if self.busy else "normal")
         profiles = self.connections.profiles()
         active = {p["id"] for p in profiles}
         for key in self.list.get_children():
@@ -151,7 +178,7 @@ class SSHSettings:
             except ValueError as exc:
                 self.note.set(str(exc))
             except OSError:
-                self.note.set("Could not update the saved SSH connections.")
+                self.note.set("Could not write SSH files. Check folder permissions and free space.")
             self._refresh()
 
         threading.Thread(target=run, daemon=True).start()

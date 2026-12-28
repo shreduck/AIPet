@@ -26,7 +26,10 @@ EXCLUDES = [
     "PIL._imagingmath", "PIL.ImageMath", "PIL._imagingft", "PIL.ImageQt", "numpy",
     # standard-library tools that never run inside the app
     "unittest", "doctest", "pydoc", "pdb", "lib2to3", "idlelib", "turtle", "turtledemo", "tkinter.test",
-    "pip", "sqlite3",
+    "pip", "sqlite3", "setuptools", "cffi._shimmed_dist_utils", "cffi.setuptools_ext",
+    # HTTPS uses the system curl. Paramiko uses cryptography and does not
+    # need Invoke's optional ssh_config Match exec support.
+    "ssl", "_ssl", "_hashlib", "invoke",
     # compression formats nothing reads (zipfile / shutil fall back without them)
     "lzma", "_lzma", "bz2", "_bz2",
     "certifi",
@@ -106,9 +109,12 @@ a = Analysis(
     optimize=0,
 )
 a.datas = slim(a.datas)
-pyz = PYZ(a.pure)
+sys.path.insert(0, SPECPATH)
+from tools.ssh_pack import split_ssh
+split_ssh(a, Path(DISTPATH), Path(workpath))
 
 if IS_MAC:
+    pyz = PYZ(a.pure)
     exe = EXE(
         pyz,
         a.scripts,
@@ -140,6 +146,9 @@ else:
         noarchive=False,
         optimize=0,
     )
+    from tools.shared_stdlib import share_stdlib
+    share_stdlib(a, h, Path(workpath))
+    pyz = PYZ(a.pure)
     hook_pyz = PYZ(h.pure)
     a.binaries = without_ucrt(a.binaries)
     h.binaries = without_ucrt(h.binaries)

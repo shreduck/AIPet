@@ -22,6 +22,9 @@ concurrency:
   group: build-${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
   cancel-in-progress: true
 
+env:
+  AIPET_RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+
 jobs:
   windows:
     runs-on: windows-latest
@@ -48,10 +51,14 @@ jobs:
         run: python tools/check_hook_runtime.py --app dist/AIPet
       - name: Check packaged robot assets
         run: python -c "import subprocess; subprocess.run(['dist/AIPet/AIPet.exe', '--selftest-assets', 'build/assets-check.json'], check=True, timeout=30)"
+      - name: Verify standalone app and optional SSH download
+        run: python tools/check_ssh_pack.py dist/AIPet/AIPet.exe dist/AIPet-ssh-windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: AIPet-windows
-          path: dist/AIPet-windows-x64.zip
+          path: |
+            dist/AIPet-windows-x64.zip
+            dist/AIPet-ssh-windows-x64.zip
           if-no-files-found: error
 
   macos-arm64:
@@ -74,10 +81,14 @@ jobs:
         run: python -m unittest discover -s tests -p test_imports.py -v
       - name: Check packaged hooks and relocation
         run: python tools/check_mac_bundle.py dist/AIPet.app
+      - name: Verify standalone app and optional SSH download
+        run: python tools/check_ssh_pack.py dist/AIPet.app/Contents/MacOS/AIPet dist/AIPet-ssh-mac-arm64.zip
       - name: Check architecture
         run: file dist/AIPet.app/Contents/MacOS/AIPet | tee /dev/stderr | grep -q arm64
       - name: Zip app
         run: ditto -c -k --keepParent dist/AIPet.app AIPet-mac-arm64.zip  # keeps the bundle's symlinks
+      - name: Stage optional SSH component
+        run: cp dist/AIPet-ssh-mac-arm64.zip .
       - name: Disk image
         # The same app as a .dmg: LZMA-compressed (ULMO, macOS 10.15+), so noticeably smaller than the zip, with an
         # Applications link to drag it onto. The zip stays the release download the update message points to.
@@ -94,6 +105,7 @@ jobs:
           path: |
             AIPet-mac-arm64.zip
             AIPet-mac-arm64.dmg
+            AIPet-ssh-mac-arm64.zip
           if-no-files-found: error
 
   release:
@@ -117,6 +129,8 @@ jobs:
           cp artifacts/AIPet-windows/AIPet-windows-x64.zip out/
           cp artifacts/AIPet-mac-arm64/AIPet-mac-arm64.zip out/
           cp artifacts/AIPet-mac-arm64/AIPet-mac-arm64.dmg out/
+          cp artifacts/AIPet-windows/AIPet-ssh-windows-x64.zip out/
+          cp artifacts/AIPet-mac-arm64/AIPet-ssh-mac-arm64.zip out/
           ls -la out
       - name: All-platform bundle
         # One zip with the Windows build and the Mac disk image, for catalogues that take a single file with a size

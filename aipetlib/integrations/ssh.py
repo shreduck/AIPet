@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from aipet_hook_runtime.io import safe_name
 
-from . import ssh_credentials, ssh_transport
+from . import ssh_component, ssh_credentials, ssh_transport
 from .. import permissions
 from ..runtime import paths, preferences
 
@@ -98,7 +98,15 @@ class SSHConnections:
         self._closed = False
         self._workers = {}
         self._dismissed = {}
+        self.available = ssh_component.installed()
         self._sync()
+
+    def install_component(self, source=None):
+        ssh_component.install(source)
+        with self._lock:
+            if not self._closed:
+                self.available = True
+                self._sync()
 
     def profiles(self):
         with self._lock:
@@ -106,6 +114,7 @@ class SSHConnections:
                     for profile in self._profiles.values()]
 
     def save(self, key, url, user, password, fingerprint, enabled):
+        ssh_component.activate()
         endpoint = parse_endpoint(url, user, fingerprint)
         with self._lock:
             old = self._profiles.get(key)
@@ -143,6 +152,8 @@ class SSHConnections:
         self._sync()
 
     def _sync(self):
+        if not self.available:
+            return
         for key, worker in list(self._workers.items()):
             if self._profiles.get(key) != worker.profile:
                 worker.stop()
@@ -167,6 +178,8 @@ class SSHConnections:
 
     def status(self, key):
         with self._lock:
+            if not self.available:
+                return "SSH component required"
             worker = self._workers.get(key)
             return worker.snapshot()[0] if worker else "Disabled"
 
@@ -272,6 +285,10 @@ class SSHWorker(threading.Thread):
                     self._wait(RETRY if retry else None)
 
     def _connected(self, cache):
+        try:
+            ssh_component.activate()
+        except (OSError, ValueError) as exc:
+            raise ssh_transport.ConnectionProblem(str(exc)) from exc
         import paramiko
         with paramiko.SSHClient() as client:
             ssh_transport.connect(client, self.profile)
